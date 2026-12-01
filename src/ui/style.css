@@ -1296,6 +1296,39 @@ header.board-row .muted { font-size: 11px; flex: 1 1 280px; }
 .cli-share span { display: flex; flex-direction: column; gap: 2px; }
 .cli-share b { font-weight: 500; }
 .cli-share small { color: var(--g4); font-size: 11.5px; }
+/* Impostazioni → Memoria: squads kept by the profile and what the agent CLIs remember. */
+.mem-list .cli-row { grid-template-columns: minmax(0, 1fr) auto; }
+.mem-list .cli-summary { padding: 8px 12px; }
+.mem-list .cli-actions { align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.mem-node { display: flex; align-items: baseline; gap: 8px; padding: 7px 12px; background: var(--g1); border-bottom: 1px solid var(--g2); min-width: 0; }
+.mem-node b { font-weight: 600; white-space: nowrap; }
+.mem-node small { color: var(--g4); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mem-list .cli-name b { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.mem-list .cli-name small { white-space: normal; }
+.mem-list .cli-open { padding: 4px 12px 10px; }
+.mem-dir { margin: 6px 0; font-family: var(--mono); overflow-wrap: anywhere; }
+.mem-files { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--g2); }
+.mem-files li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 4px 12px; padding: 5px 0; border-bottom: 1px solid var(--g2); }
+.mem-files li:last-child { border-bottom: 0; }
+.mem-file-name { display: flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+.mem-files small { color: var(--g4); font-size: 11.5px; white-space: nowrap; }
+.mem-file-actions { display: flex; gap: 4px; }
+.mem-text { grid-column: 1 / -1; margin: 2px 0 6px; padding: 10px 12px; max-height: 260px; overflow: auto; background: var(--bg); border: 1px solid var(--g2); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.mem-text:focus-visible { outline: 2px solid var(--fg); outline-offset: -2px; }
+.mem-empty { margin: 8px 0 14px; }
+.mem-total { margin: 8px 0 0; font-size: 12px; }
+.mem-flags { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 2px; }
+@media (max-width: 640px) {
+  .mem-list .cli-actions { padding: 0 12px 8px; justify-content: flex-start; }
+  .mem-files li { grid-template-columns: minmax(0, 1fr) auto; }
+  .mem-file-actions { grid-column: 1 / -1; }
+}
+/* A question before something that cannot be undone (confirm.ts): the page's own dialog, not the browser's. */
+.confirm-dialog { width: min(420px, 92vw); padding: 18px 18px 14px; border: 1px solid var(--fg); border-radius: 0; background: var(--bg); color: var(--fg); font-size: 13px; }
+.confirm-dialog::backdrop { background: rgb(0 0 0 / 36%); }
+.confirm-question { margin: 0; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.confirm-detail { margin: 8px 0 0; font-size: 12px; line-height: 1.55; }
+.confirm-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .shortcut-list { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; }
 .shortcut-list dt { text-align: right; }
 .shortcut-list dd { margin: 0; color: var(--g5); }

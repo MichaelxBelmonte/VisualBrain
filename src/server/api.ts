@@ -36,6 +36,8 @@ import { saveAttachment } from './attachments.ts';
 import { markNoticeConfirmed, notifyTeam, setWorkState, wakeSession } from './team-delivery.ts';
 import { acknowledgeConsumer, readConsumer } from './work-cursors.ts';
 import { workRecords } from './work-records.ts';
+import { deleteSquad, savedSquads } from './squad-store.ts';
+import { deleteMemory, memoryStores, readMemory } from './agent-memory.ts';
 import { normalizePath, getOrCreateExternal, lazyIndex, resolveExisting } from './graph.ts';
 import { handleReminderBoard, defaultReminderFolder } from './reminder-board.ts';
 import { apiWrite } from './api-write.ts';
@@ -874,6 +876,26 @@ export async function handleApi(ctx: ApiCtx, req: IncomingMessage, res: ServerRe
       throw new HttpError(404, 'Azione squadra sconosciuta');
     }
 
+    // Impostazioni → Memoria: what the profile keeps of each squad and what the agent CLIs remember. Read and removed
+    // only by the person at the app: an agent must not read another project's memory, nor clear its own tracks.
+    if (path === '/api/squads' || path === '/api/memory' || path === '/api/memory/file') {
+      if (req.headers.authorization || req.headers['sec-fetch-site'] !== 'same-origin') throw new HttpError(403, 'Solo da Impostazioni → Memoria');
+      if (path === '/api/squads' && method === 'GET') return send(res, 200, { nodes: savedSquads(ctx) });
+      if (path === '/api/squads' && method === 'DELETE') {
+        // By node id, not through the node's board: a squad of a folder that left the map must be removable too.
+        const body = await readJson(req);
+        if (!Number.isSafeInteger(body.nodeId) || !isTeamId(body.team)) throw new HttpError(400, 'Squadra non valida');
+        return send(res, 200, await deleteSquad(ctx, body.nodeId as number, body.team));
+      }
+      if (path === '/api/memory' && method === 'GET') return send(res, 200, { stores: memoryStores(ctx.cfg.dataDir, ctx.cfg.roots) });
+      if (path === '/api/memory/file' && method === 'GET') return send(res, 200, readMemory(ctx.cfg.dataDir, url.searchParams.get('store'), url.searchParams.get('name')));
+      if (path === '/api/memory' && method === 'DELETE') {
+        const body = await readJson(req);
+        if (body.name !== undefined && typeof body.name !== 'string') throw new HttpError(400, 'File non valido');
+        return send(res, 200, deleteMemory(ctx.cfg.dataDir, body.store, body.name));
+      }
+      throw new HttpError(405, 'Metodo non consentito');
+    }
     if (path === '/api/harnesses' && method === 'GET') return send(res, 200, harnessCatalog(ctx.cfg));
     if (path === '/api/harnesses/install' && method === 'POST') {
       if (req.headers.authorization) throw new HttpError(403, 'Installa gli harness dal pannello del nodo');

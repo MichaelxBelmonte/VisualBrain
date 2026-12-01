@@ -1,5 +1,5 @@
 // Explicit, append-only project decisions and publication reports from the board's leaders.
-import { closeSync, mkdirSync, openSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { BRAIN_TEAM, boundedText, TeamError } from './team.ts';
@@ -50,5 +50,16 @@ export function workRecords({ dataDir, nodeId, project, team, actor, author, can
     if (Object.entries(fields).some(([key, value]) => entry[key] !== value))
       throw new TeamError(409, 'Identificativo già utilizzato per una voce diversa');
     return entry;
+  } finally { db.close(); }
+}
+
+/** The register of a squad the person deleted goes with it: a later squad must not read its decisions as its own. */
+export function forgetRecords(dataDir: string, nodeId: number, team: string): number {
+  const file = join(dataDir, 'teams', 'work-records.sqlite');
+  if (!existsSync(file)) return 0;
+  const db = new DatabaseSync(file);
+  try {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'records'").get()) return 0;
+    return Number(db.prepare('DELETE FROM records WHERE nodeId = ? AND team = ?').run(nodeId, team).changes);
   } finally { db.close(); }
 }

@@ -352,6 +352,44 @@ export interface TeamBoard {
   members?: Record<string, string>;
   nextTeam?: number;
 }
+/** One squad as Impostazioni → Memoria lists it: what the profile still keeps of it. */
+export interface SavedTeam {
+  id: string; name: string; color: number; archived: boolean; objective?: string;
+  /** Sessions filed under the squad and how many of them still run: a squad with a running session is not deleted. */
+  sessions: number; alive: number;
+  tasks: number; open: number; messages: number;
+  /** Its last sign of life: a task changed or a message written (its creation otherwise; 0 when unknown). */
+  updatedAt: number;
+  /** It keeps a Claude memory of its own in the profile («Separata»). */
+  memory: boolean;
+  branch?: string;
+}
+/** The squads of one node. `path` is null when the node is no longer in the index. */
+export interface SavedNode { nodeId: number; name: string; path: string | null; teams: SavedTeam[] }
+
+/** One file of an agent's memory. `name` is its path inside the store, with «/». */
+export interface MemoryFile { name: string; bytes: number; modified: number }
+/**
+ * What an agent CLI remembers between sessions, in one folder: Claude Code's auto memory of a project (per account),
+ * the memory of a squad set to «Separata», or Codex's memories folder.
+ */
+export interface MemoryStore {
+  id: string; agent: 'claude' | 'codex'; kind: 'project' | 'squad' | 'codex';
+  /** The extra account it belongs to; null for the CLI's own folder. */
+  account: string | null;
+  dir: string;
+  /** project: the folder Claude Code filed it under, and the folder on disk it stands for (null: no longer there;
+   *  absent: not looked for, or it cannot be told without asking macOS for a folder the person never mapped). */
+  folder?: string; project?: string | null;
+  /** squad: whose it is; the squad may be gone. */
+  nodeId?: number; team?: string;
+  files: MemoryFile[]; bytes: number; modified: number;
+  /** Claude: the index every session reads when it starts (only its first 200 lines or 25 KB). */
+  startup?: { lines: number; bytes: number };
+  /** Codex: memories still in its database, not yet written as files. */
+  pending?: number;
+}
+
 export interface TeamView extends TeamBoard {
   sessions: TerminalInfo[]; peers: TerminalInfo[]; links: TeamLink[];
   /** The squad this board belongs to ("brain" for the Main Brain), the node's squads and its Main Brain session, if any. */
