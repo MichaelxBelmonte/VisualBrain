@@ -38,6 +38,11 @@ Base: `http://127.0.0.1:4747`. Tutte le risposte sono JSON. I tipi sono in `src/
 | POST | `/api/work/:nodeId/spawn` | `{ from: termId, agent, model?, effort?, role: 'operator' | 'reviewer', task }` | sessione; orchestratore autenticato, delegazione abilitata e limite squadra |
 | GET / POST | `/api/team-links` | POST: `{ srcNodeId, dstNodeId, srcSessionId?: termId | null, dstSessionId?: termId | null }` | canali bidirezionali, separati dagli archi dei file; null collega l’orchestratore del nodo |
 | DELETE | `/api/team-links/:id` | – | `{ ok: true }`; rimozione del canale |
+| GET | `/api/squads` | – | `{nodes: SavedNode[]}`: le squadre che il profilo conserva, nodo per nodo, archiviate e di cartelle uscite dalla mappa comprese. Solo dalla pagina (403 con `Authorization` o senza `Sec-Fetch-Site: same-origin`) |
+| DELETE | `/api/squads` | `{nodeId, team}` | `{deleted, name, sessions}`: elimina la squadra per sempre (bacheca, sessioni terminate, registro, memoria separata, worktree; il ramo resta). 409 con una sessione attiva o un worktree con modifiche non salvate; la prima squadra torna vuota. Solo dalla pagina |
+| GET | `/api/memory` | – | `{stores: MemoryStore[]}`: le cartelle di memoria di Claude Code (per progetto e account), delle squadre «Separate» e di Codex, con i file e ciò che una sessione legge all’avvio. Solo dalla pagina |
+| GET | `/api/memory/file?store=&name=` | – | `{text, truncated}`: un file di una memoria, con i nomi dati dall’elenco (mai un percorso); al massimo 200.000 caratteri. Solo dalla pagina |
+| DELETE | `/api/memory` | `{store, name?}` | `{removed, trash}`: un file, o tutta la memoria senza `name`. I file passano in `memory-trash/` nel profilo per 30 giorni; per Claude la riga che cita il file esce da `MEMORY.md`. Solo dalla pagina |
 | POST | `/api/open` | `{ id, app: 'finder' | 'default' | 'editor' }` | `{ ok: true }` |
 | GET | `/api/reminders` | – | `NodeReminder[]`: promemoria personali, aperti prima dei completati |
 | POST | `/api/reminders` | `{nodeId, title, status?: 'pending' \| 'working' \| 'done', notes?}` | `NodeReminder`; nodo richiesto, titolo massimo 1000, appunti massimo 10000 caratteri |

@@ -1,5 +1,5 @@
 // Small durable boards per node, shared by independent CLI providers: one per squad of the node, plus the Main Brain's.
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { AgentName, AgentRole, BoardColumn, ClaudeMemory, InboxColumn, InboxItem, InboxKind, SavedSquad, SwarmProposal, TeamBoard, TeamInfo, TeamLink, TeamMessage, TeamSummary, TeamTask, TerminalInfo } from '../shared/types.ts';
@@ -213,6 +213,54 @@ export class Teams {
     const node = structuredClone(this.get(nodeId));
     node.teams = this.teams(nodeId).filter(t => t.id !== id);
     this.save(nodeId, node);
+  }
+  /**
+   * Removes a squad for good (the person only, checked by the route): its board with tasks, messages, sorting board,
+   * summary, columns and settings, its place among the node's squads and the sessions filed under it. The first squad
+   * cannot leave the node, whose codes and squad list live in its file: it goes back to an empty board with its default
+   * name. Session codes and squad numbers are never given again. Returns what the squad was.
+   */
+  deleteTeam(nodeId: number, id: string): TeamInfo {
+    const info = this.team(nodeId, id);
+    if (!info || id === BRAIN_TEAM) throw new TeamError(404, 'Squadra non trovata');
+    const node = structuredClone(this.get(nodeId));
+    const rest = this.teams(nodeId).filter(t => t.id !== id);
+    // Without its entry the first squad is listed again by default; a list with nothing else is not kept.
+    if (rest.length) node.teams = rest; else delete node.teams;
+    // The next number is written down before the squad goes: a number is never reused, even after a restart.
+    node.nextTeam = Math.max(node.nextTeam ?? 2, Number(id) + 1);
+    if (node.members) node.members = Object.fromEntries(Object.entries(node.members).filter(([, team]) => team !== id));
+    if (id === DEFAULT_TEAM) { Object.assign(node, { summary: '', messages: [], tasks: [], policy: emptyBoard().policy }); delete node.inbox; }
+    this.save(nodeId, node);
+    if (id !== DEFAULT_TEAM) {
+      const key = this.key(nodeId, id);
+      rmSync(join(this.dir, `${key}.json`), { force: true });
+      this.boards.delete(key);
+    }
+    return info;
+  }
+  /** Whether anything was ever written on a squad's board. */
+  private used(nodeId: number, info: TeamInfo): boolean {
+    const b = this.get(nodeId, info.id);
+    return !!(b.tasks.length || b.messages.length || b.inbox?.length || b.summary || info.objective || info.archived);
+  }
+  /**
+   * Drops the board files of a node that is no longer on the map, once its squads are gone and only an unused first
+   * squad is left: nothing in the profile then keeps the node's old id. Returns whether the files were removed.
+   */
+  forgetNode(nodeId: number): boolean {
+    const list = this.teams(nodeId);
+    if (list.length !== 1 || this.used(nodeId, list[0]) || this.get(nodeId, BRAIN_TEAM).messages.length || this.get(nodeId, BRAIN_TEAM).proposals?.length) return false;
+    for (const key of [this.key(nodeId, DEFAULT_TEAM), this.key(nodeId, BRAIN_TEAM)]) { rmSync(join(this.dir, `${key}.json`), { force: true }); this.boards.delete(key); }
+    return true;
+  }
+  /** Every node with a board file in this profile, for the list of saved squads. Other files of the folder are skipped. */
+  nodeIds(): number[] {
+    let names: string[] = [];
+    try { names = readdirSync(this.dir); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    const ids = new Set<number>();
+    for (const name of names) { const m = /^([1-9]\d*)(?:-(?:[1-9]\d{0,3}|brain))?\.json$/.exec(name); if (m) ids.add(Number(m[1])); }
+    return [...ids].sort((a, b) => a - b);
   }
   /** The squad of a session: the Main Brain has its own board; sessions from before squads belong to the first squad. */
   teamOf(nodeId: number, session: Pick<TerminalInfo, 'id' | 'role'>): string {

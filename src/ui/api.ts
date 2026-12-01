@@ -94,6 +94,13 @@ export const api = {
   teamMessage: (id: number, to: string | null, text: string, team = '1') => call('POST', ui`/api/work/${id}/messages`, { from: 'user', to, text, team }),
   teamTask: (id: number, title: string, assignedTo: string | null, scope: string[], team = '1', extra: { description?: string; priority?: 'high' | 'low'; labels?: string[] } = {}) => call<import('../shared/types.ts').TeamTask>('POST', ui`/api/work/${id}/tasks`, { from: 'user', title, assignedTo, scope, team, ...extra }),
   deleteTask: (id: number, taskId: string, team = '1') => call('DELETE', ui`/api/work/${id}/tasks/${taskId}`, { from: 'user', team }),
+  /** Removes a squad for good; the first squad of a node comes back as an empty board. */
+  deleteTeam: (nodeId: number, team: string) => call<{ deleted: string; name: string; sessions: number }>('DELETE', '/api/squads', { nodeId, team }),
+  squads: () => call<{ nodes: import('../shared/types.ts').SavedNode[] }>('GET', '/api/squads'),
+  memory: () => call<{ stores: import('../shared/types.ts').MemoryStore[] }>('GET', '/api/memory'),
+  memoryFile: (store: string, name: string) => call<{ text: string; truncated: boolean }>('GET', `/api/memory/file?${new URLSearchParams({ store, name })}`),
+  /** One file of a memory, or all of it when no file is named. Removed files stay 30 days in the profile's trash. */
+  deleteMemory: (store: string, name?: string) => call<{ removed: string[]; trash: string }>('DELETE', '/api/memory', { store, ...(name === undefined ? {} : { name }) }),
   patchTask: (id: number, taskId: string, body: Record<string, unknown>, team = '1') => call('PATCH', ui`/api/work/${id}/tasks/${taskId}`, { from: 'user', team, ...body }),
   sortItem: (id: number, team: string, item: number, body: { column?: string; kind?: string; note?: string }) => call('PATCH', ui`/api/work/${id}/inbox/${item}`, { from: 'user', team, ...body }),
   forward: (id: number, team: string, items: number[], to: string | null, note: string) => call('POST', ui`/api/work/${id}/forward`, { from: 'user', team, items, ...(to ? { to } : {}), note }),

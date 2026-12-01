@@ -1,13 +1,15 @@
 // Impostazioni: one window for everything that is not daily work. The first run keeps the short welcome form.
 import { api, type AgentCli, type CliUpdate } from './api.ts';
+import { askConfirm } from './confirm.ts';
 import { mainAccountName, refreshAccountNames } from './account-names.ts';
 import { getLanguage, setLanguage, t as tr, ui, type Language } from './i18n.ts';
 import { sectionViews } from './section-views.ts';
+import { memorySection } from './settings-memory.ts';
 import { glassEnabled, nativeMac, setGlass, syncWindowTheme } from './window-chrome.ts';
 import type { AgentAccountStatus, TerminalInfo } from '../shared/types.ts';
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
-export type SettingsSection = 'general' | 'folders' | 'agents' | 'github' | 'updates' | 'shortcuts';
+export type SettingsSection = 'general' | 'folders' | 'agents' | 'memory' | 'github' | 'updates' | 'shortcuts';
 export interface SettingsHooks {
   /** Shows a terminal started from here (install, sign in) in Operativa. */
   openTerminal(info: TerminalInfo): void;
@@ -35,7 +37,7 @@ export function applyTheme(theme: Theme): void {
 }
 
 const SECTIONS: Array<[SettingsSection, string]> = [
-  ['general', 'Generale'], ['folders', 'Cartelle mappate'], ['agents', 'Agenti'], ['github', 'GitHub'], ['updates', 'Aggiornamenti'], ['shortcuts', 'Scorciatoie'],
+  ['general', 'Generale'], ['folders', 'Cartelle mappate'], ['agents', 'Agenti'], ['memory', 'Memoria'], ['github', 'GitHub'], ['updates', 'Aggiornamenti'], ['shortcuts', 'Scorciatoie'],
 ];
 let lastSection: SettingsSection = 'general';
 /** Takes down the window that is open now: opening Impostazioni again must not leave the old Esc handler behind. */
@@ -61,7 +63,7 @@ export async function openSettings(firstRun = false, section?: SettingsSection):
     lastSection = id;
     overlay.querySelectorAll<HTMLElement>('[data-section]').forEach(b => b.setAttribute('aria-current', String(b.dataset.section === id)));
     overlay.querySelector('[data-heading]')!.textContent = tr(SECTIONS.find(s => s[0] === id)![1]);
-    const render = { general, folders, agents, github, updates, shortcuts }[id];
+    const render = { general, folders, agents, memory: memorySection, github, updates, shortcuts }[id];
     // each section in a root of its own: a slow answer of the section just left cannot write over this one
     views.show((root, schedule) => render(root, { terminal, setBusy: v => { busy = v; }, schedule, badge }), (root, e) => { root.innerHTML = `<p role="alert">${esc(String(e))}</p>`; });
   };
@@ -363,7 +365,7 @@ async function agents(root: HTMLElement, ctx: Ctx): Promise<void> {
     root.querySelectorAll<HTMLButtonElement>('[data-account-act]').forEach(b => b.addEventListener('click', async () => {
       const id = b.dataset.account!, act = b.dataset.accountAct!;
       const account = accounts.find(a => a.id === id);
-      if (act === 'remove' && !confirm(ui`Rimuovere l’account «${account?.label ?? id}» da Visual Brain? La sua cartella resta: riaggiungendolo con lo stesso nome ritrovi accesso e conversazioni.`)) return;
+      if (act === 'remove' && !await askConfirm(ui`Rimuovere l’account «${account?.label ?? id}» da Visual Brain?`, { action: tr('Rimuovi'), detail: tr('La sua cartella resta: riaggiungendolo con lo stesso nome ritrovi accesso e conversazioni.') })) return;
       b.disabled = true;
       try {
         if (act === 'remove') { await api.removeAccount(id); await draw(true); }

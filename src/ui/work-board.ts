@@ -12,6 +12,7 @@ import { api } from './api.ts';
 import { roleName, sessionTone, sessionWorking, toneReason, CODE_IN_TEXT } from './work-roles.ts';
 import { columnOf, fill, laneMove, nowLine, parseQuickTask, placeAt, sortCards, type Column } from './work-tasks.ts';
 import { bindLaneDrag } from './board-drag.ts';
+import { askConfirm, askDeleteSquad } from './confirm.ts';
 import { activeFilters, baseOf, boardLanes, laneOf, loadPrefs, passes, savePrefs, sortRows, DEFAULT_PREFS, type BoardPrefs, type Lane, type ListKey, type ListRow } from './work-prefs.ts';
 import type { AgentRole, BoardColumn, ClaudeMemory, InboxItem, InboxKind, NodeDetail, NodeReminder, SwarmProposal, TeamLink, TeamSummary, TeamTask, TeamView, TerminalInfo } from '../shared/types.ts';
 
@@ -287,7 +288,7 @@ export function mountWorkBoard(el: HTMLElement, cb: BoardCallbacks): BoardUpdate
     const body = `<div class="lavoro-work">${quick}${list
       ? `<div class="lavoro-list" data-list>${SKELETON}</div>`
       : `<div class="lavoro-lanes" style="--lanes:${lanes.length}">${lanes.map(l => `<section class="lavoro-lane" data-lane="${esc(l.id)}"${squad ? ` data-drop-lane="${esc(l.id)}"` : ''}${l.custom ? ' data-custom' : ''}><h3>${esc(l.name)}<span class="kanban-count"></span></h3><div class="lavoro-cards">${SKELETON}</div></section>`).join('')}</div>`}</div>`;
-    el.innerHTML = ui`<div class="board lavoro" aria-busy="true"><header class="lavoro-head">${nodes.length > 1 ? ui`<select data-node class="lavoro-node" aria-label="Nodo">${nodeOptions}</select>` : `<strong class="lavoro-node">${esc(nodes[0]?.name ?? '')}</strong>`}<nav class="lavoro-filters" aria-label="Squadre"></nav><span class="lavoro-tools">${viewMenu}<button type="button" class="btn small ghost lavoro-msg-toggle" data-drawer-toggle aria-controls="lavoro-drawer" aria-expanded="false">Messaggi<span class="msg-count" data-message-count></span></button><details class="work-overflow lavoro-menu"><summary class="btn small ghost" aria-label="${esc(tr('Menu della squadra'))}">···</summary><div>${menu}<button data-panel="link"><span>Collega a…</span><small>un altro nodo, per scambiare messaggi</small></button><button data-reveal><span>Mostra nella mappa</span></button>${squad ? ui`<div class="sep"></div><button data-archive class="danger"><span>Archivia la squadra</span><small>il ramo Git resta</small></button>` : ''}</div></details></span></header>
+    el.innerHTML = ui`<div class="board lavoro" aria-busy="true"><header class="lavoro-head">${nodes.length > 1 ? ui`<select data-node class="lavoro-node" aria-label="Nodo">${nodeOptions}</select>` : `<strong class="lavoro-node">${esc(nodes[0]?.name ?? '')}</strong>`}<nav class="lavoro-filters" aria-label="Squadre"></nav><span class="lavoro-tools">${viewMenu}<button type="button" class="btn small ghost lavoro-msg-toggle" data-drawer-toggle aria-controls="lavoro-drawer" aria-expanded="false">Messaggi<span class="msg-count" data-message-count></span></button><details class="work-overflow lavoro-menu"><summary class="btn small ghost" aria-label="${esc(tr('Menu della squadra'))}">···</summary><div>${menu}<button data-panel="link"><span>Collega a…</span><small>un altro nodo, per scambiare messaggi</small></button><button data-reveal><span>Mostra nella mappa</span></button>${squad ? ui`<div class="sep"></div><button data-archive><span>Archivia la squadra</span><small>la nasconde; bacheca e ramo Git restano</small></button><button data-delete-team class="danger"><span>Elimina la squadra</span><small>bacheca, registro e memoria, per sempre</small></button>` : ''}</div></details></span></header>
       <div class="lavoro-goal" data-goal></div><div class="board-error" role="alert"></div><div class="lavoro-panel" data-panel-box></div>
       ${youLane}${body}<p class="sr-only" aria-live="polite" data-announce></p>
       <aside class="lavoro-drawer" id="lavoro-drawer" data-drawer aria-label="${esc(tr('Messaggi'))}" hidden><header><strong>Messaggi</strong><button type="button" class="btn small ghost" data-drawer-close aria-label="${esc(tr('Chiudi i messaggi'))}">✕</button></header><div class="board-messages" aria-live="polite"></div><form data-message class="board-row"><select name="to" aria-label="Destinatario"></select><textarea name="text" maxlength="1200" rows="2" required placeholder="Istruzione, risposta o decisione…" aria-label="Messaggio"></textarea><button class="btn small">Invia</button></form></aside></div>`;
@@ -388,7 +389,7 @@ export function mountWorkBoard(el: HTMLElement, cb: BoardCallbacks): BoardUpdate
       else if (d.filterReset !== undefined) setPrefs({ filter: {} });
       else if (d.sort) { const key = d.sort as ListKey; setPrefs({ sort: { key, desc: prefs.sort.key === key ? !prefs.sort.desc : key === 'updated' } }); }
       else if (d.colAdd !== undefined) { const columns = columnsOf(); if (columns.length < 4) void saveColumns([...columns, { id: '', name: tr('Nuova colonna'), status: 'working' }], true); }
-      else if (d.colRemove) { const c = columnsOf().find(x => x.id === d.colRemove); if (c && confirm(fill(tr('Togliere la colonna «{n}»? Le sue schede tornano nella colonna del loro stato.'), { n: c.name }))) void saveColumns(columnsOf().filter(x => x.id !== c.id)); }
+      else if (d.colRemove) { const c = columnsOf().find(x => x.id === d.colRemove); if (c) void askConfirm(fill(tr('Togliere la colonna «{n}»? Le sue schede tornano nella colonna del loro stato.'), { n: c.name }), { action: tr('Togli') }).then(yes => { if (yes) void saveColumns(columnsOf().filter(x => x.id !== c.id)); }); }
       else if (d.kindSet) { const [id, kind] = d.kindSet.split(':'); void act(() => api.sortItem(nodeId!, team, Number(id), { kind })); }
       else if (d.youToggle !== undefined) { youExpanded = !youExpanded; updateDisclosure(); }
       else if (d.filter) { team = d.filter; view = null; panel = 'none'; openCard = null; paint(); void refresh(true); }
@@ -401,6 +402,13 @@ export function mountWorkBoard(el: HTMLElement, cb: BoardCallbacks): BoardUpdate
       else if (d.archive !== undefined) {
         if (view?.sessions.some(s => s.alive)) fail(tr('Chiudi prima le sessioni della squadra'));
         else void act(async () => { await api.updateTeam(nodeId!, { archived: true }, team); team = '1'; shell = ''; });
+      }
+      else if (d.deleteTeam !== undefined) {
+        const node = nodeId!, squad = team;
+        if (view?.sessions.some(s => s.alive)) fail(tr('Chiudi prima le sessioni della squadra'));
+        else void askDeleteSquad(view?.team?.name ?? squad, squad === '1').then(yes => {
+          if (yes) void act(async () => { await api.deleteTeam(node, squad); if (nodeId === node && team === squad) { team = '1'; view = null; panel = 'none'; openCard = null; shell = ''; } });
+        });
       }
       else if (d.link !== undefined) { const target = Number(q<HTMLSelectElement>('[data-link-target]')!.value); if (target) void act(async () => { await api.linkTeams({ srcNodeId: nodeId!, srcSessionId: null, dstNodeId: target, dstSessionId: null }); cb.linksChanged(); shell = ''; }); }
       else if (d.unlink) void act(async () => { await api.unlinkTeams(d.unlink!); cb.linksChanged(); shell = ''; });
@@ -426,11 +434,14 @@ export function mountWorkBoard(el: HTMLElement, cb: BoardCallbacks): BoardUpdate
       else if (d.taskDelete) {
         const task = view?.tasks.find(x => x.id === d.taskDelete);
         const live = task?.assignedTo && task.status !== 'done' && named(task.assignedTo)?.alive;
-        if (task && confirm(live ? fill(tr('Eliminare «{t}»? {who} ci sta lavorando: riceverà l’istruzione di fermarsi.'), { t: task.title, who: who(task.assignedTo!) }) : fill(tr('Eliminare «{t}»? Non si può annullare.'), { t: task.title }))) { openCard = null; void act(() => api.deleteTask(nodeId!, task.id, team)); }
+        // Asked for this node and squad: the answer may come after the person has moved to another board.
+        const node = nodeId!, squad = team;
+        if (task) void askConfirm(live ? fill(tr('Eliminare «{t}»? {who} ci sta lavorando: riceverà l’istruzione di fermarsi.'), { t: task.title, who: who(task.assignedTo!) }) : fill(tr('Eliminare «{t}»? Non si può annullare.'), { t: task.title }))
+          .then(yes => { if (!yes) return; if (openCard === `t:${task.id}`) openCard = null; void act(() => api.deleteTask(node, task.id, squad)); });
       }
       else if (d.reminderDelete) {
         const r = reminders.find(x => x.id === d.reminderDelete);
-        if (r && confirm(fill(tr('Eliminare il promemoria «{t}»? Non si può annullare.'), { t: r.title }))) { openCard = null; void act(() => api.deleteReminder(r.id)); }
+        if (r) void askConfirm(fill(tr('Eliminare il promemoria «{t}»? Non si può annullare.'), { t: r.title })).then(yes => { if (!yes) return; if (openCard === `r:${r.id}`) openCard = null; void act(() => api.deleteReminder(r.id)); });
       }
       else if (d.assignCancel !== undefined) { assignFor = null; assignColumn = null; signature = ''; paint(); }
       else if (d.reminder) void act(() => api.updateReminder(d.reminder!, { status: d.to as NodeReminder['status'] }));

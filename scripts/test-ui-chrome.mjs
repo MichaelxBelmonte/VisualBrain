@@ -128,7 +128,7 @@ const view = toolbarTs.slice(toolbarTs.indexOf('private edgesMenu()'), toolbarTs
 assert.deepEqual([...view.matchAll(/<h4>([^<]+)<\/h4>/g)].map(m => m[1]).slice(0, 2), ['Mappa', 'Quali collegamenti mostrare']);
 assert.match(toolbarTs, /getElementById\('btn-more'\)!\.addEventListener\('click', \(\) => \{ this\.closeMenus\(\); void openSettings\(\)/);
 const settingsTs = readFileSync(new URL('../src/ui/settings.ts', import.meta.url), 'utf8');
-assert.match(settingsTs, /\['general', 'Generale'\], \['folders', 'Cartelle mappate'\], \['agents', 'Agenti'\], \['github', 'GitHub'\], \['updates', 'Aggiornamenti'\], \['shortcuts', 'Scorciatoie'\]/);
+assert.match(settingsTs, /\['general', 'Generale'\], \['folders', 'Cartelle mappate'\], \['agents', 'Agenti'\], \['memory', 'Memoria'\], \['github', 'GitHub'\], \['updates', 'Aggiornamenti'\], \['shortcuts', 'Scorciatoie'\]/);
 assert.match(settingsTs, /data-theme="light">Chiaro<\/button><button data-theme="dark">Scuro/);
 const { setLanguage, t, ui } = await import('../src/ui/i18n.ts');
 setLanguage('en');
