@@ -1,0 +1,6 @@
+# Visual Brain 0.2.69
+
+- **Eliminare funziona davvero.** Nell'app per Mac «Elimina» su un incarico, un promemoria o una colonna di Lavoro, e «Rimuovi» su un account, non facevano nulla: la domanda di conferma non compariva e valeva come un no. Ora la conferma è una finestra di Visual Brain.
+- **Squadre eliminabili.** «Archivia la squadra» la nasconde soltanto. Con **Lavoro → ··· → Elimina la squadra** spariscono per sempre bacheca, messaggi, registro delle decisioni, sessioni terminate e memoria separata; il ramo Git resta. Serve che la squadra non abbia sessioni attive. La prima squadra di un nodo torna vuota.
+- **Impostazioni → Memoria.** Tutte le squadre che Visual Brain conserva, nodo per nodo, comprese quelle archiviate (con «Ripristina») e quelle di cartelle uscite dalla mappa, ognuna con «Elimina».
+- **Memoria degli agenti sotto controllo.** Nella stessa sezione, la memoria di Claude Code per progetto e per account, quella delle squadre con memoria separata e quella di Codex: quanto pesa, quando è stata scritta l'ultima volta e quante righe ogni sessione legge all'avvio. Gli avvisi indicano cosa pulire: cartella non trovata, squadra eliminata, indice troppo lungo, ferma da tempo. Un file si legge e si elimina, una memoria si svuota. I file eliminati restano 30 giorni nella cartella `memory-trash` del profilo.
