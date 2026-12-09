@@ -1224,7 +1224,7 @@ export class Terminals {
 
   private mount(t: Tab): void {
     const pane = document.createElement('article'); pane.className = 'term-pane'; pane.dataset.session = t.info.id;
-    pane.innerHTML = ui`<header class="session-head"><button class="work-tile-drag" data-move-tile aria-label="Sposta terminale" title="Trascina per riordinare · frecce per muovere">⠿</button><div class="session-heading"><span class="work-dot"></span><span class="tile-badge" aria-hidden="true"></span><strong class="session-label"></strong><span class="account-chip session-account hidden"></span><span class="session-code"></span><span class="session-meta hidden"></span><span class="tile-node tile-node-slot"></span><span class="card-state"></span></div><span class="pane-peers"></span><button class="btn small session-resume hidden" data-resume title="Riavvia la sessione nella stessa cartella e riprendi la conversazione">Riprendi</button><div class="session-actions" role="group" aria-label="Comandi del terminale"><button class="btn ghost icon-btn" data-unview aria-label="Nascondi dalla vista" title="Il terminale resta attivo (Ctrl+Alt+W)">${icon('hide')}</button><button class="btn ghost icon-btn" data-rename aria-label="Rinomina sessione" title="Rinomina sessione">${icon('edit')}</button><button class="btn ghost icon-btn" data-context aria-expanded="false" aria-label="Mostra contesto" title="Mostra contesto">${icon('context')}</button><button class="btn ghost icon-btn" data-reconnect aria-label="Riconnetti" title="Riconnetti">${icon('refresh')}</button><button class="btn ghost icon-btn" data-end aria-label="Termina sessione" title="Termina sessione">${icon('close')}</button></div></header><div class="session-content"><aside class="session-context"></aside><div class="terminal-surface"></div></div>`;
+    pane.innerHTML = ui`<header class="session-head"><button class="work-tile-drag" data-move-tile aria-label="Sposta terminale" title="Trascina per riordinare · frecce per muovere">⠿</button><div class="session-heading"><span class="work-dot"></span><span class="tile-badge" aria-hidden="true"></span><strong class="session-label"></strong><span class="account-chip session-account hidden"></span><span class="session-code"></span><span class="session-meta hidden"></span><span class="tile-node tile-node-slot"></span><span class="card-state"></span></div><span class="pane-peers"></span><button class="btn small ghost hidden" data-session-tasks>Incarichi aperti</button><button class="btn small session-resume hidden" data-resume title="Riavvia la sessione nella stessa cartella e riprendi la conversazione">Riprendi</button><div class="session-actions" role="group" aria-label="Comandi del terminale"><button class="btn ghost icon-btn" data-unview aria-label="Nascondi dalla vista" title="Il terminale resta attivo (Ctrl+Alt+W)">${icon('hide')}</button><button class="btn ghost icon-btn" data-rename aria-label="Rinomina sessione" title="Rinomina sessione">${icon('edit')}</button><button class="btn ghost icon-btn" data-context aria-expanded="false" aria-label="Mostra contesto" title="Mostra contesto">${icon('context')}</button><button class="btn ghost icon-btn" data-reconnect aria-label="Riconnetti" title="Riconnetti">${icon('refresh')}</button><button class="btn ghost icon-btn" data-end aria-label="Termina sessione" title="Termina sessione">${icon('close')}</button></div></header><div class="session-content"><aside class="session-context"></aside><div class="terminal-surface"></div></div>`;
     this.bodyEl.appendChild(pane); t.pane = pane;
     pane.addEventListener('focusin', () => {
       this.active = t.info.id;
@@ -1248,6 +1248,9 @@ export class Terminals {
     pane.querySelector('.session-label')!.addEventListener('dblclick', () => this.startRename(t));
     pane.querySelector('[data-end]')!.addEventListener('click', () => void this.close(t.info.id));
     pane.querySelector('[data-reconnect]')!.addEventListener('click', () => { this.connect(t); });
+    pane.querySelector('[data-session-tasks]')!.addEventListener('click', () => {
+      if (t.info.nodeId != null && t.info.code) void this.showStatsBoard(t.info.nodeId, t.info.teamId ?? '1', t.info.code);
+    });
     pane.querySelector('[data-resume]')!.addEventListener('click', () => void this.resume(t));
     const surface = pane.querySelector<HTMLElement>('.terminal-surface')!;
     t.term = new Terminal({ fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--mono').trim(), fontSize: this.fontSize, lineHeight: 1.2, theme: this.theme(), minimumContrastRatio: 4.5, allowTransparency: true, scrollback: 5000 });
@@ -1301,11 +1304,11 @@ export class Terminals {
   }
 
   /** An ended Claude, Codex or shell session starts again under the same id; the server says why when it cannot. */
-  private async resume(t: Tab): Promise<void> {
+  private async resume(t: Tab, taskId?: string): Promise<void> {
     const button = t.pane?.querySelector<HTMLButtonElement>('[data-resume]');
     if (button) button.disabled = true;
     try {
-      const { info } = await api.resumeTerminal(t.info.id, { cols: t.term?.cols ?? 120, rows: t.term?.rows ?? 30 });
+      const { info } = await api.resumeTerminal(t.info.id, { cols: t.term?.cols ?? 120, rows: t.term?.rows ?? 30, taskId });
       t.info = info; this.message('');
       this.connect(t); this.updateCard(t); this.renderList(); this.renderTabs();
     } catch (err) { this.message(String(err)); } finally { if (button) button.disabled = false; }
@@ -1331,6 +1334,7 @@ export class Terminals {
     if (tone) t.pane.dataset.tone = tone; else delete t.pane.dataset.tone;
     t.pane.querySelector('.work-dot')?.setAttribute('title', toneReason(t.info));
     t.pane.querySelector('[data-reconnect]')!.classList.toggle('hidden', t.connected === true || !t.info.alive);
+    t.pane.querySelector('[data-session-tasks]')!.classList.toggle('hidden', t.info.alive || !t.info.code || t.info.nodeId == null || t.info.role === 'brain');
     t.pane.querySelector('[data-resume]')!.classList.toggle('hidden', t.info.alive || !resumable(t.info));
   }
   /** Drag a node row up or down to reorder the rail (see work-reorder.ts); Alt+↑/↓ on a node does the same from the keyboard. */
@@ -1686,21 +1690,27 @@ export class Terminals {
   }
 
   /** The squads' board of the selected node (a squad, or the Main Brain with "brain"). */
-  async showStatsBoard(nodeId: number, team: string): Promise<void> {
+  async showStatsBoard(nodeId: number, team: string, agent?: string): Promise<void> {
     if (!await this.loadNode(nodeId)) { this.message(tr('Nodo non disponibile.')); return; }
-    this.selectedNode = nodeId; this.show(true); this.openBoard(team);
+    this.selectedNode = nodeId; this.show(true); this.openBoard(team, agent);
   }
 
-  private openBoard(team?: string): void {
+  private openBoard(team?: string, agent?: string): void {
     this.sideOpen = true; this.boardOpen = true; this.gitOpen = false;
     this.selectedNode ??= this.tabs.get(this.active || '')?.info.nodeId ?? [...this.nodes.keys()][0] ?? null;
-    this.ensureBoard()([...this.nodes.values()].filter((n): n is NodeDetail => n !== null), this.selectedNode, this.isOpen(), team);
+    this.ensureBoard()([...this.nodes.values()].filter((n): n is NodeDetail => n !== null), this.selectedNode, this.isOpen(), team, agent);
     this.renderList(); this.renderBody();
   }
 
   private ensureBoard(): BoardUpdate {
     return this.updateBoard ??= mountWorkBoard(this.control('#work-board-view')!, {
       open: id => { this.sideOpen = false; this.boardOpen = false; this.activate(id); },
+      resume: (id, taskId) => {
+        const tab = this.tabs.get(id);
+        if (!tab) { this.message(tr('Sessione non trovata')); return; }
+        this.sideOpen = false; this.boardOpen = false; this.activate(id);
+        void this.resume(tab, taskId);
+      },
       launch: (nodeId, o) => this.openLauncher(undefined, 'embedded', '', o.squad, nodeId, { teamId: o.teamId, proposal: o.proposal, role: o.role }),
       reveal: id => { this.show(false); this.cb.reveal(id); },
       linksChanged: () => void this.refreshLinks(),

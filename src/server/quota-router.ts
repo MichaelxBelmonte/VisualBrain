@@ -169,7 +169,7 @@ export class QuotaRouter {
   create(ctx:ApiCtx,node:number,team:string,actor:string,body:Record<string,unknown>,preferred:string|null,now=Date.now()){
     const role=body.requiredRole??(preferred?ctx.terms.get(preferred)?.info.role:'operator');
     if(role!=='operator'&&role!=='reviewer'&&role!=='orchestrator')return fail('Ruolo incompatibile');
-    const first=ctx.teams.createTask(node,actor,{title:body.title,scope:body.scope,routing:{role,preferred,at:now,reason:'In coda'}},team);
+    const first=ctx.teams.createTask(node,actor,{title:body.title,scope:body.scope,description:body.description,priority:body.priority,labels:body.labels,routing:{role,preferred,at:now,reason:'In coda'}},team);
     return this.dispatch(ctx,node,team,first,now);
   }
   handoff(ctx:ApiCtx,node:number,team:string,id:string,actor:string,data:Record<string,unknown>,now=Date.now()){

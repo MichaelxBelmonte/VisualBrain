@@ -2,7 +2,7 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { AgentName, AgentRole, BoardColumn, ClaudeMemory, InboxColumn, InboxItem, InboxKind, SavedSquad, SwarmProposal, TeamBoard, TeamInfo, TeamLink, TeamMessage, TeamSummary, TeamTask, TerminalInfo } from '../shared/types.ts';
+import type { AgentName, AgentRole, BoardColumn, ClaudeMemory, InboxColumn, InboxItem, InboxKind, SavedSquad, SwarmProposal, TeamBoard, TeamInfo, TeamLink, TeamMessage, TeamSummary, TeamTask, TaskEvent, TerminalInfo } from '../shared/types.ts';
 
 export class TeamError extends Error {
   status: number;
@@ -153,6 +153,16 @@ export class Teams {
     if (!isTeamId(team)) throw new TeamError(400, 'Squadra non valida');
     return team === DEFAULT_TEAM ? String(nodeId) : `${nodeId}-${team}`;
   }
+  private taskEvent(nodeId: number, task: TeamTask, kind: TaskEvent['kind'], actor: string, result?: string): void {
+    const codes = this.get(nodeId).codes?.ids ?? {};
+    const actorCode = codes[actor], ownerCode = task.assignedTo ? codes[task.assignedTo] ?? task.blockedOwnerCode : undefined;
+    const people = task.participants ??= {};
+    if (actorCode) people[actorCode] = actor;
+    if (ownerCode && task.assignedTo) people[ownerCode] = task.assignedTo;
+    (task.history ??= []).push({ at: task.updatedAt, kind, actor, owner: task.assignedTo, status: task.status,
+      ...(actorCode && { actorCode }), ...(ownerCode && { ownerCode }), ...(result && { result }) });
+  }
+
   /** The board of a squad (the node's first squad by default). The first squad's file also keeps the node's codes and squads. */
   get(nodeId: number, team = DEFAULT_TEAM): TeamBoard {
     const key = this.key(nodeId, team);
@@ -161,8 +171,32 @@ export class Teams {
       try { saved = JSON.parse(readFileSync(join(this.dir, `${key}.json`), 'utf8')); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
       const codes = (team === DEFAULT_TEAM ? saved : this.get(nodeId)).codes?.ids;
-      for (const task of saved.tasks) if (task.status === 'blocked' && task.assignedTo && codes?.[task.assignedTo])
-        task.blockedOwnerCode ??= codes[task.assignedTo];
+      const notices = new Map<string, TeamMessage>();
+      for (const message of saved.messages) {
+        const match = /^(?:Incarico|Task) ([a-f0-9]{8}): /.exec(message.text);
+        if (match && !notices.has(match[1])) notices.set(match[1], message);
+      }
+      for (const task of saved.tasks) {
+        if (task.status === 'blocked' && task.assignedTo && codes?.[task.assignedTo])
+          task.blockedOwnerCode ??= codes[task.assignedTo];
+        for (const id of [task.createdBy, task.assignedTo]) {
+          const code = id && (codes?.[id] ?? (id === task.assignedTo ? task.blockedOwnerCode : undefined));
+          if (id && code) (task.participants ??= {})[code] = id;
+        }
+        if (task.history) continue;
+        task.history = [];
+        const notice = notices.get(task.id);
+        if (notice && notice.from === task.createdBy) {
+          task.prompt = notice.text.slice(notice.text.indexOf(': ') + 2);
+          task.promptFromNotice = true;
+          const ownerCode = notice.to ? codes?.[notice.to] : undefined;
+          if (ownerCode && notice.to) (task.participants ??= {})[ownerCode] = notice.to;
+          task.history.push({ kind: 'requested', at: notice.createdAt, actor: notice.from, actorCode: codes?.[notice.from],
+            status: 'pending', owner: notice.to, ownerCode });
+        }
+        task.history.push({ kind: 'snapshot', at: task.updatedAt, status: task.status, owner: task.assignedTo,
+          ownerCode: task.assignedTo ? codes?.[task.assignedTo] ?? task.blockedOwnerCode : undefined, actor: '' });
+      }
       this.boards.set(key, saved);
     }
     return this.boards.get(key)!;
@@ -328,13 +362,15 @@ export class Teams {
     b.messages.push(m); b.messages = b.messages.slice(-500);
     this.save(nodeId, b, team); return m;
   }
-  createTask(nodeId: number, from: string, body: { title?: unknown; scope?: unknown; description?: unknown; priority?: unknown; labels?: unknown; assignedTo?: string | null; routing?: TeamTask['routing'] }, team = DEFAULT_TEAM): TeamTask {
+  createTask(nodeId: number, from: string, body: { title?: unknown; scope?: unknown; description?: unknown; prompt?: string; priority?: unknown; labels?: unknown; assignedTo?: string | null; routing?: TeamTask['routing'] }, team = DEFAULT_TEAM): TeamTask {
     const b = structuredClone(this.get(nodeId, team));
     if (b.tasks.filter(t => t.status !== 'done').length >= 100) throw new TeamError(409, 'Troppi incarichi aperti');
     const { clear: _clear, ...fields } = taskFields({ title: body.title ?? '', scope: body.scope, description: body.description, priority: body.priority, labels: body.labels });
     const now = Date.now();
     const task: TeamTask = { id: randomUUID().slice(0, 8), title: fields.title!, scope: fields.scope ?? [], assignedTo: body.assignedTo ?? null, status: 'pending', result: '', createdBy: from, updatedAt: now, createdAt: now,
       ...(fields.description ? { description: fields.description } : {}), ...(fields.priority ? { priority: fields.priority } : {}), ...(fields.labels ? { labels: fields.labels } : {}) };
+    task.prompt = body.prompt || [task.title, task.description, ...task.scope].filter(Boolean).join('\n');
+    this.taskEvent(nodeId, task, 'created', from);
     if (body.routing) task.routing = body.routing;
     b.tasks.push(task);
     b.tasks = [...b.tasks.filter(t => t.status === 'done').slice(-100), ...b.tasks.filter(t => t.status !== 'done')];
@@ -349,6 +385,7 @@ export class Teams {
     task.status = routing.handoff && !routing.handoff.to ? 'blocked' : 'pending';
     if (task.status === 'blocked' && assignedTo) task.blockedOwnerCode = this.get(nodeId).codes?.ids[assignedTo];
     else delete task.blockedOwnerCode;
+    this.taskEvent(nodeId, task, 'assigned', 'visual-brain');
     if (message && assignedTo) {
       b.messages.push({id:(b.messages.at(-1)?.id ?? 0)+1,from:'visual-brain',to:assignedTo,text:message,createdAt:routing.at});
       b.messages = b.messages.slice(-500);
@@ -370,7 +407,10 @@ export class Teams {
     for (const key of clear) delete task[key];
     if (JSON.stringify(task) === prior) return { task, content: false };
     // Moving a card is not news for the agent; a new title or description is.
-    if (content || fields.priority !== undefined || fields.labels !== undefined || clear.some(k => k !== 'column')) task.updatedAt = Date.now();
+    if (content || fields.priority !== undefined || fields.labels !== undefined || clear.some(k => k !== 'column')) {
+      task.updatedAt = Date.now();
+      this.taskEvent(nodeId, task, 'edited', actor);
+    }
     this.save(nodeId, b, team);
     return { task, content };
   }
@@ -417,7 +457,9 @@ export class Teams {
     } else delete task.blockedOwnerCode;
     // An agent changing the status takes the card out of the person's column; the person's own moves set it (editTask).
     if (actor !== 'user' && task.status !== prior.status) delete task.column;
-    task.updatedAt = Date.now(); this.save(nodeId, b, team); return task;
+    task.updatedAt = Date.now();
+    this.taskEvent(nodeId, task, prior.assignedTo === task.assignedTo ? 'updated' : 'assigned', actor, task.result !== prior.result ? task.result : undefined);
+    this.save(nodeId, b, team); return task;
   }
   release(nodeId: number, sessionId: string, team?: string): void {
     for (const id of team ? [team] : this.teams(nodeId).map(t => t.id)) {
@@ -427,9 +469,10 @@ export class Teams {
         if (t.routing) {
           t.status = 'blocked'; t.routing.reason = 'Proprietario terminato: serve un checkpoint verificato'; t.updatedAt = Date.now(); changed = true;
           t.blockedOwnerCode = this.get(nodeId).codes?.ids[sessionId];
-          continue;
+        } else {
+          t.assignedTo = null; t.status = 'pending'; t.updatedAt = Date.now(); changed = true;
         }
-        t.assignedTo = null; t.status = 'pending'; t.updatedAt = Date.now(); changed = true;
+        this.taskEvent(nodeId, t, 'released', sessionId);
       }
       if (changed) this.save(nodeId, b, id);
     }

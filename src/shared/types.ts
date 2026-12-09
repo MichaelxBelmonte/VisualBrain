@@ -273,7 +273,25 @@ export interface LaunchOptions {
 }
 export interface TeamMessage { id: number; from: string; to: string | null; text: string; createdAt: number }
 export interface TeamLink { id: string; srcNodeId: number; dstNodeId: number; srcSessionId: string | null; dstSessionId: string | null }
+export interface TaskEvent {
+  at: number;
+  kind: 'created' | 'requested' | 'edited' | 'updated' | 'assigned' | 'released' | 'snapshot';
+  actor: string;
+  owner: string | null;
+  status: TeamTask['status'];
+  actorCode?: string;
+  ownerCode?: string;
+  /** The progress report as it stood at this event, shown only on the person’s board. */
+  result?: string;
+}
 export interface TeamTask {
+  /** The original user-authored assignment, before edits. Older boards may only have their current text. */
+  prompt?: string;
+  /** Only the assignment notice survives on some older boards. */
+  promptFromNotice?: true;
+  /** Historical display codes mapped to their sessions, including earlier codes after role changes. */
+  participants?: Record<string, string>;
+  history?: TaskEvent[];
   routing?: import('./quota-routing.ts').TaskRoute;
   id: string; title: string; scope: string[]; assignedTo: string | null;
   status: 'pending' | 'working' | 'done' | 'blocked'; result: string; createdBy: string; updatedAt: number;

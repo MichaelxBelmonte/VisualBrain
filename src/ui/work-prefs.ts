@@ -6,7 +6,8 @@ import type { Column } from './work-tasks.ts';
 
 export type Priority = 'high' | 'normal' | 'low';
 export type ListKey = 'title' | 'status' | 'priority' | 'owner' | 'updated';
-export interface BoardFilter { agent?: string; label?: string; priority?: Priority; mine?: boolean }
+export type WorkFilter = 'resume' | 'open' | 'done' | 'all' | 'shelved';
+export interface BoardFilter { work?: WorkFilter; agent?: string; label?: string; priority?: Priority; mine?: boolean }
 export interface BoardPrefs {
   view: 'columns' | 'list';
   density: 'comfortable' | 'compact';
@@ -16,6 +17,8 @@ export interface BoardPrefs {
   sort: { key: ListKey; desc: boolean };
   /** The one-line entry creates a reminder for the person instead of a squad task. */
   quickMine: boolean;
+  /** Tasks set aside in this browser, keyed by squad and task. */
+  shelved?: string[];
 }
 export const DEFAULT_PREFS: BoardPrefs = { view: 'columns', density: 'comfortable', hidden: [], filter: {}, sort: { key: 'status', desc: false }, quickMine: false };
 
@@ -28,6 +31,7 @@ export function readPrefs(raw: string | null): BoardPrefs {
   const s = (v.sort && typeof v.sort === 'object' ? v.sort : {}) as Record<string, unknown>;
   const text = (x: unknown) => typeof x === 'string' && x.length > 0 && x.length <= 40 ? x : undefined;
   const filter: BoardFilter = {};
+  if (f.work === 'resume' || f.work === 'done' || f.work === 'all' || f.work === 'shelved') filter.work = f.work;
   if (text(f.agent)) filter.agent = f.agent as string;
   if (text(f.label)) filter.label = f.label as string;
   if (f.priority === 'high' || f.priority === 'normal' || f.priority === 'low') filter.priority = f.priority;
@@ -39,6 +43,7 @@ export function readPrefs(raw: string | null): BoardPrefs {
     filter,
     sort: { key: KEYS.includes(s.key as ListKey) ? s.key as ListKey : 'status', desc: s.desc === true },
     quickMine: v.quickMine === true,
+    ...(Array.isArray(v.shelved) && { shelved: v.shelved.filter((x): x is string => typeof x === 'string' && /^\d+:[a-f0-9]{8}$/.test(x)) }),
   };
 }
 
@@ -80,16 +85,20 @@ export function laneOf(t: Pick<TeamTask, 'status' | 'column'>, columns: BoardCol
 }
 
 /** The filters in use, for the number on «Vista». */
-export const activeFilters = (f: BoardFilter) => Number(!!f.agent) + Number(!!f.label) + Number(!!f.priority) + Number(!!f.mine);
+export const activeFilters = (f: BoardFilter) => Number(!!f.work && f.work !== 'open') + Number(!!f.agent) + Number(!!f.label) + Number(!!f.priority) + Number(!!f.mine);
 
 /**
  * Whether a card passes the person's filters. `owner` is the code of who has it ('' when nobody); `mine` marks the
  * person's reminders, which have no agent, priority or labels. Pure.
  */
-export function passes(card: { mine: boolean; owner: string; priority?: 'high' | 'low'; labels?: string[] }, f: BoardFilter): boolean {
+export function passes(card: { mine: boolean; owner: string; people?: string[]; status?: TeamTask['status']; shelved?: boolean; canResume?: boolean; priority?: 'high' | 'low'; labels?: string[] }, f: BoardFilter): boolean {
+  const work = f.work ?? 'open';
+  if (!!card.shelved !== (work === 'shelved')) return false;
+  if (work === 'resume' && (!card.canResume || card.status === 'done')) return false;
+  if ((work === 'done' && card.status !== 'done') || (work === 'open' && card.status === 'done')) return false;
   if (f.mine) return card.mine;
   if (card.mine) return !f.agent && !f.label && !f.priority;
-  if (f.agent && (f.agent === '-' ? card.owner !== '' : card.owner !== f.agent)) return false;
+  if (f.agent && (f.agent === '-' ? card.owner !== '' : card.owner !== f.agent && !card.people?.includes(f.agent))) return false;
   if (f.label && !(card.labels ?? []).some(l => l.toLowerCase() === f.label!.toLowerCase())) return false;
   if (f.priority && (card.priority ?? 'normal') !== f.priority) return false;
   return true;

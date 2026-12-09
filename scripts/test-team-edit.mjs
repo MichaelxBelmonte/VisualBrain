@@ -72,6 +72,18 @@ try {
   assert.equal(old.title, 'Vecchio');
   assert.equal(old.description, undefined, 'an old board reads as before');
 
+  assert.deepEqual(old.history.map(e => [e.kind, e.at]), [['snapshot', 1]]);
+  assert.equal(old.prompt, undefined, 'no invented prompt or creation time on a legacy card');
+  const previous = { messages: [{ id: 8, from: 'orc', to: 'rev', text: 'Incarico abc123ff: Original request', createdAt: 123 }],
+    codes: { next: {}, ids: { orc: 'ORC4', rev: 'REV2' } }, summary: '', policy: { maxAgents: 4, autoSpawn: false },
+    tasks: [{ id: 'abc123ff', title: 'Edited title', scope: [], createdBy: 'orc', assignedTo: null, status: 'pending', result: '', updatedAt: 345 }] };
+  writeFileSync(join(dir, 'teams', '8.json'), JSON.stringify(previous));
+  const historical = new Teams(dir).get(8).tasks[0];
+  assert.equal(historical.prompt, 'Original request');
+  assert.equal(historical.promptFromNotice, true);
+  assert.deepEqual(historical.participants, { ORC4: 'orc', REV2: 'rev' });
+  assert.deepEqual(historical.history.map(e => [e.kind, e.at]), [['requested', 123], ['snapshot', 345]]);
+
   const squad = await ok('POST', '/api/launch-squad', { id: 7, prompt: 'Rifai la bacheca.', members: [{ agent: 'codex', role: 'orchestrator' }, { agent: 'codex', role: 'operator' }] });
   const [orc, op] = squad.sessions.map(s => s.id);
   for (const id of [orc, op]) { await ok('GET', '/api/work/7?session=' + id, undefined, id); setWorkState(terminals.get(id).info, 'idle', 'hook'); }
@@ -81,11 +93,17 @@ try {
   const task = await ok('POST', '/api/work/7/tasks', { from: 'user', title: 'Bacheca modificabile', description: 'Titolo in linea', priority: 'high', labels: ['ui'], assignedTo: op });
   assert.equal(task.priority, 'high'); assert.deepEqual(task.labels, ['ui']); assert.equal(task.description, 'Titolo in linea'); assert.ok(task.createdAt);
   const path = '/api/work/7/tasks/' + task.id;
+  const agentCard = (await ok('GET', '/api/work/7?session=' + orc, undefined, orc)).tasks.find(t => t.id === task.id);
+  assert.equal(agentCard.history, undefined);
+  assert.equal(agentCard.prompt, undefined);
+  assert.equal(task.prompt, 'Bacheca modificabile\nTitolo in linea');
 
   // Editing the content tells the assignee; moving the card does not.
   const before = (await messagesTo(op)).length;
   const edited = await ok('PATCH', path, { from: 'user', title: 'Bacheca modificabile e semplice', description: 'Titolo e descrizione in linea' });
   assert.equal(edited.title, 'Bacheca modificabile e semplice');
+  assert.equal(edited.prompt, task.prompt);
+  assert.deepEqual(edited.history.map(e => e.kind), ['created', 'edited']);
   assert.equal(edited.status, 'pending', 'an edit leaves the status alone');
   let to = await messagesTo(op);
   assert.equal(to.length, before + 1);
@@ -137,6 +155,8 @@ try {
   const inReview = await ok('PATCH', cardPath, { from: 'user', status: 'working', column: review.id });
   assert.equal(inReview.status, 'working'); assert.equal(inReview.column, review.id);
   const finished = await ok('PATCH', cardPath, { status: 'done', result: 'Fatto' }, op);
+  assert.equal(finished.history, undefined, 'historical reports stay in the human view');
+  assert.equal(teams.get(7).tasks.find(t => t.id === card.id).history.at(-1).result, 'Fatto');
   assert.equal(finished.column, undefined, 'the agent finishing takes the card out of the person’s column');
   await ok('PATCH', cardPath, { from: 'user', column: review.id });
   await ok('PATCH', '/api/work/7', { from: 'user', columns: [] });
@@ -147,6 +167,16 @@ try {
   console.log('PASS own columns on the board: person only, kept on the person’s moves, cleared by agents and on removal');
 
   assert.ok(saved.includes('7:1'), 'every save is heard, for the board event');
+  await ok('PATCH', '/api/work/7/tasks/' + forOp.id, { assignedTo: orc }, orc);
+  const reassigned = teams.get(7).tasks.find(t => t.id === forOp.id);
+  assert.deepEqual(reassigned.participants, { ORC1: orc, OP1: op });
+  teams.release(7, orc);
+  const restored = new Teams(dir).get(7).tasks.find(t => t.id === forOp.id);
+  assert.equal(restored.assignedTo, null);
+  assert.deepEqual(restored.participants, reassigned.participants);
+  assert.equal(restored.history.at(-1).kind, 'released');
+  assert.equal(restored.history.at(-1).actorCode, 'ORC1');
+  console.log('PASS assignment, edit and release keep the original request and historical codes across a restart');
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

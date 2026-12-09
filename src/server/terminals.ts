@@ -34,6 +34,8 @@ export interface TerminalStore {
   write(id: string, data: string): void;
   resize(id: string, cols: number, rows: number): void;
   kill(id: string): void;
+  /** Free an ended PTY id while keeping its saved conversation available if restart fails. */
+  prepareResume?(id: string): void;
   killAll(): void;
   flush?(): Promise<void>;
   /** Submit the notice and its terminator together and remember its cursor in the surviving host. */

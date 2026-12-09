@@ -107,6 +107,13 @@ export class RememberedSessions<T extends Inner> implements TerminalStore {
   }
   write(id: string, data: string) { if (this.inner.get(id)) this.inner.write(id, data); }
   resize(id: string, cols: number, rows: number) { if (this.inner.get(id)) this.inner.resize(id, cols, rows); }
+  prepareResume(id: string): void {
+    const term = this.inner.get(id);
+    if (!term || term.info.alive) return;
+    this.restored.set(id, term);
+    this.inner.kill(id);
+    this.save();
+  }
   /** Closing a remembered session forgets it; closing a live one ends its process, as before. */
   kill(id: string) {
     const known = this.restored.delete(id);

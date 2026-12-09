@@ -2,7 +2,7 @@
 // Uso: node scripts/test-index-integration.mjs — tutto su cartelle e database temporanei; nessun dato reale viene letto.
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, appendFileSync, chmodSync, symlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULTS } from '../src/server/config.ts';
 import { Db } from '../src/server/db.ts';
@@ -52,6 +52,28 @@ const live = (db, path) => db.get('SELECT * FROM nodes WHERE path = ?', path);
 const parentPath = (db, path) => db.get('SELECT p.path FROM nodes n JOIN nodes p ON p.id = n.parent_id WHERE n.path = ?', path)?.path;
 
 try {
+  // Upgrade a warm index with cached refs, even if its first request only touches another file.
+  const legacyRoot = join(tmp, 'artifact-fixture'), legacyCfg = makeCfg(legacyRoot);
+  const source = put(legacyRoot, 'source.md', 'A source'), other = put(legacyRoot, 'other.md');
+  const legacy = new Db(join(tmp, 'artifact.db'));
+  await runIndex(legacy, legacyCfg);
+  const sourceId = live(legacy, source).id, home = homedir();
+  const ghosts = ['/x/example.md', home + '/…/child', '/opt/...', home + '/.jetbrain-*', home + '/.netrc file owner ({fowner}, {user}) does not match', home + '/test.txt\\'];
+  const valid = [home + '/test.txt', home + '/.jetbrain-studio', home + '/.netrc', '/xray/readme'];
+  for (const path of [...ghosts, ...valid]) {
+    const id = legacy.run("INSERT INTO nodes (path, name, kind) VALUES (?, ?, 'external')", path, path.split('/').at(-1)).lastInsertRowid;
+    legacy.run("INSERT INTO edges (src,dst,kind) VALUES (?,?,'external')", sourceId, id);
+    legacy.run("INSERT INTO refs (node_id,kind,target,relative_to) VALUES (?,'external',?,'absolute')", sourceId, path);
+  }
+  legacy.setMeta('externalPathRules', '');
+  await runIndex(legacy, legacyCfg, { subtrees: [other] });
+  for (const path of ghosts) ok(!live(legacy, path), 'old phantom removed from nodes: ' + path);
+  for (const path of valid) ok(live(legacy, path), 'valid near match retained: ' + path);
+  eq(legacy.get("SELECT count(*) n FROM nodes_fts WHERE path IN (SELECT value FROM json_each(?))", JSON.stringify(ghosts)).n, 0, 'search cleaned');
+  await runIndex(legacy, legacyCfg);
+  for (const path of ghosts) ok(!live(legacy, path), 'cached ref cannot recreate artifact');
+  legacy.close();
+
   // --- partial updates agree with a full scan -------------------------------------------------
   const root = join(tmp, 'root');
   mkdirSync(root);

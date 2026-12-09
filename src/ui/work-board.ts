@@ -6,10 +6,11 @@
 // Cards are edited in place, dragged between columns (or Alt+arrows) and created from one line at the top of «Da fare».
 // The board reads its squad again as soon as the server saves it (vb:team-changed), every 5 s while an agent works,
 // every 30 s otherwise, and only while visible; nothing here calls a model or types into a terminal.
+import { taskSessionIds } from '../shared/task-history.ts';
 import { t as tr, ui } from './i18n.ts';
 import { accountTag } from './account-names.ts';
 import { api } from './api.ts';
-import { roleName, sessionTone, sessionWorking, toneReason, CODE_IN_TEXT } from './work-roles.ts';
+import { roleName, sessionTone, sessionWorking, toneReason, resumable, CODE_IN_TEXT } from './work-roles.ts';
 import { columnOf, fill, laneMove, nowLine, parseQuickTask, placeAt, sortCards, type Column } from './work-tasks.ts';
 import { bindLaneDrag } from './board-drag.ts';
 import { askConfirm, askDeleteSquad } from './confirm.ts';
@@ -86,11 +87,12 @@ export function boardHint(tasks: Array<Pick<TeamTask, 'status' | 'assignedTo'>>,
 
 export interface BoardCallbacks {
   open(sessionId: string): void;
+  resume(sessionId: string, taskId: string): void;
   launch(nodeId: number, options: { squad: boolean; teamId?: string; proposal?: SwarmProposal; role?: AgentRole }): void;
   reveal(nodeId: number): void;
   linksChanged(): void;
 }
-export type BoardUpdate = (nodes: NodeDetail[], nodeId: number | null, visible: boolean, team?: string) => void;
+export type BoardUpdate = (nodes: NodeDetail[], nodeId: number | null, visible: boolean, team?: string, agent?: string) => void;
 
 /** Keyed groups and rows rendered by the board and the terminal rail. HTML describes static content;
  * state colours, focus and relative-time titles are updated on the retained elements. */
@@ -290,7 +292,7 @@ export function mountWorkBoard(el: HTMLElement, cb: BoardCallbacks): BoardUpdate
       : `<div class="lavoro-lanes" style="--lanes:${lanes.length}">${lanes.map(l => `<section class="lavoro-lane" data-lane="${esc(l.id)}"${squad ? ` data-drop-lane="${esc(l.id)}"` : ''}${l.custom ? ' data-custom' : ''}><h3>${esc(l.name)}<span class="kanban-count"></span></h3><div class="lavoro-cards">${SKELETON}</div></section>`).join('')}</div>`}</div>`;
     el.innerHTML = ui`<div class="board lavoro" aria-busy="true"><header class="lavoro-head">${nodes.length > 1 ? ui`<select data-node class="lavoro-node" aria-label="Nodo">${nodeOptions}</select>` : `<strong class="lavoro-node">${esc(nodes[0]?.name ?? '')}</strong>`}<nav class="lavoro-filters" aria-label="Squadre"></nav><span class="lavoro-tools">${viewMenu}<button type="button" class="btn small ghost lavoro-msg-toggle" data-drawer-toggle aria-controls="lavoro-drawer" aria-expanded="false">Messaggi<span class="msg-count" data-message-count></span></button><details class="work-overflow lavoro-menu"><summary class="btn small ghost" aria-label="${esc(tr('Menu della squadra'))}">···</summary><div>${menu}<button data-panel="link"><span>Collega a…</span><small>un altro nodo, per scambiare messaggi</small></button><button data-reveal><span>Mostra nella mappa</span></button>${squad ? ui`<div class="sep"></div><button data-archive><span>Archivia la squadra</span><small>la nasconde; bacheca e ramo Git restano</small></button><button data-delete-team class="danger"><span>Elimina la squadra</span><small>bacheca, registro e memoria, per sempre</small></button>` : ''}</div></details></span></header>
       <div class="lavoro-goal" data-goal></div><div class="board-error" role="alert"></div><div class="lavoro-panel" data-panel-box></div>
-      ${youLane}${body}<p class="sr-only" aria-live="polite" data-announce></p>
+      ${squad ? ui`<div class="lavoro-task-filters"><select data-pref-filter="agent" aria-label="Agente"></select><select data-pref-filter="work" aria-label="Incarichi da mostrare"><option value="open">Incarichi aperti</option><option value="resume">Da riprendere</option><option value="done">Completati</option><option value="all">Aperti e completati</option><option value="shelved">Accantonati da me</option></select></div>` : ''}${youLane}${body}<p class="sr-only" aria-live="polite" data-announce></p>
       <aside class="lavoro-drawer" id="lavoro-drawer" data-drawer aria-label="${esc(tr('Messaggi'))}" hidden><header><strong>Messaggi</strong><button type="button" class="btn small ghost" data-drawer-close aria-label="${esc(tr('Chiudi i messaggi'))}">✕</button></header><div class="board-messages" aria-live="polite"></div><form data-message class="board-row"><select name="to" aria-label="Destinatario"></select><textarea name="text" maxlength="1200" rows="2" required placeholder="Istruzione, risposta o decisione…" aria-label="Messaggio"></textarea><button class="btn small">Invia</button></form></aside></div>`;
     paintQuick();
     paintDrawer();
@@ -381,6 +383,14 @@ export function mountWorkBoard(el: HTMLElement, cb: BoardCallbacks): BoardUpdate
       const d = t.dataset;
       if (t.closest('.lavoro-menu') && t.tagName === 'BUTTON') t.closest('details')!.open = false;
       if (d.goto) cb.open(d.goto);
+      else if (d.resumeTask && d.session) cb.resume(d.session, d.resumeTask);
+      else if (d.shelve) {
+        const key = team + ':' + d.shelve;
+        const saved = new Set(prefs.shelved);
+        if (!saved.delete(key)) saved.add(key);
+        openCard = null;
+        setPrefs({ shelved: [...saved] });
+      }
       else if (d.drawerToggle !== undefined) setDrawer(!drawer);
       else if (d.drawerClose !== undefined) setDrawer(false);
       else if (d.quickMine) { setPrefs({ quickMine: d.quickMine === 'true' }); paintQuick(); el.querySelector<HTMLInputElement>('[data-quick] input')?.focus(); }
@@ -622,8 +632,23 @@ export function mountWorkBoard(el: HTMLElement, cb: BoardCallbacks): BoardUpdate
   }
 
   /** Who has a task, its priority and labels: what the filters look at. */
-  const cardFacts = (t: TeamTask) => ({ mine: false, owner: t.assignedTo ? named(t.assignedTo)?.code || t.blockedOwnerCode || '?' : '', priority: t.priority, labels: t.labels });
-  const reminderFacts = { mine: true, owner: '' };
+  const taskCode = (t: TeamTask, id: string | null) => id ? (named(id)?.code ?? Object.keys(t.participants ?? {}).findLast(c => t.participants![c] === id)
+    ?? (id === t.assignedTo ? t.blockedOwnerCode : undefined)) : undefined;
+  function taskSessions(t: TeamTask): TerminalInfo[] {
+    const filter = prefs.filter.agent;
+    return [...taskSessionIds(t)].flatMap(id => {
+      const session = view!.sessions.find(s => s.id === id);
+      return session && (!filter || filter === '-' || session.code === filter || t.participants?.[filter] === id) ? [session] : [];
+    });
+  }
+  const cardFacts = (t: TeamTask) => {
+    const people = new Set(Object.keys(t.participants ?? {}));
+    for (const id of [t.assignedTo, t.createdBy]) { const code = taskCode(t, id); if (code) people.add(code); }
+    return { mine: false, owner: t.assignedTo ? taskCode(t, t.assignedTo) || '?' : '', people: [...people],
+      canResume: prefs.filter.work === 'resume' && t.status !== 'done' && taskSessions(t).some(resumable),
+      status: t.status, shelved: prefs.shelved?.includes(team + ':' + t.id), priority: t.priority, labels: t.labels };
+  };
+  const reminderPasses = (r: NodeReminder) => passes({ mine: true, owner: '', status: r.status }, prefs.filter);
 
   function paint(): void {
     if (!visible || dragging) return;
@@ -654,19 +679,23 @@ export function mountWorkBoard(el: HTMLElement, cb: BoardCallbacks): BoardUpdate
       for (const p of (view.proposals ?? []).slice().reverse()) (p.status === 'pending' ? lanes.you : lanes.done).push(proposalCard(p));
       if (!view.brain) lanes.you.unshift(ui`<article class="lavoro-card"><strong>Main Brain non attivo</strong><p class="muted">Coordina gli orchestratori delle squadre di questo nodo e propone nuove squadre: le avvii tu.</p><footer><button class="btn small primary" data-start-brain>Avvia Main Brain</button></footer></article>`);
     } else {
-      // Blocked work always reaches «Serve te»; the filters and hidden columns only thin out the columns.
       for (const t of sortCards(view.tasks)) {
         const lane = laneOf(t, columnsOf());
-        if (lane === 'you') lanes.you.push(taskCard(t));
-        else if (lanes[lane] && passes(cardFacts(t), prefs.filter)) lanes[lane].push(taskCard(t));
+        if (lanes[lane] && passes(cardFacts(t), prefs.filter)) lanes[lane].push(taskCard(t));
       }
       // The person's reminders, under the squad's cards of the same status.
-      if (passes(reminderFacts, prefs.filter)) for (const r of reminders) (mineCards[baseOf(r.status)] ??= []).push(reminderCard(r));
+      for (const r of reminders.filter(reminderPasses)) (mineCards[baseOf(r.status)] ??= []).push(reminderCard(r));
       for (const [lane, cards] of Object.entries(mineCards)) lanes[lane]?.push(...cards);
     }
     // Permission prompts and questions of this board's sessions: answered in their terminal.
-    for (const s of (team === 'brain' ? (view.brain ? [view.brain] : []) : view.sessions)) if (s.alive && sessionTone(s) === 'attention') lanes.you.unshift(ui`<article class="lavoro-card" data-tone="attention"><header><span class="work-code">${esc(s.code ?? '')}</span><small>${esc([s.name || roleName(s), accountTag(s)].filter(Boolean).join(' · '))}</small></header><strong>${esc(toneReason(s))}</strong><footer><button class="btn small primary" data-goto="${esc(s.id)}">Apri terminale</button></footer></article>`);
-    for (const i of view.inbox ?? []) if (inboxLane(i) === 'you') lanes.you.push(inboxCard(i)); else if (lanes.done && lanes.done.length < 14) lanes.done.push(inboxCard(i));
+    for (const s of (team === 'brain' ? (view.brain ? [view.brain] : []) : view.sessions)) if (s.alive && sessionTone(s) === 'attention' && (!isSquad() || passes({ mine: false, owner: s.code ?? '?', status: 'blocked' }, prefs.filter))) lanes.you.unshift(ui`<article class="lavoro-card" data-tone="attention"><header><span class="work-code">${esc(s.code ?? '')}</span><small>${esc([s.name || roleName(s), accountTag(s)].filter(Boolean).join(' · '))}</small></header><strong>${esc(toneReason(s))}</strong><footer><button class="btn small primary" data-goto="${esc(s.id)}">Apri terminale</button></footer></article>`);
+    for (const item of view.inbox ?? []) {
+      const lane = inboxLane(item);
+      const task = item.taskId && view.tasks.find(t => t.id === item.taskId);
+      const facts = task ? cardFacts(task) : { mine: false, owner: named(item.from)?.code ?? '?' };
+      if (isSquad() && !passes({ ...facts, status: lane === 'done' ? 'done' : 'blocked' }, prefs.filter)) continue;
+      if (lanes[lane]) lanes[lane].push(inboxCard(item));
+    }
     const empty = (lane: Lane) => filtered ? tr('Nessuna scheda con questi filtri') : lane.custom ? tr('Trascina qui una scheda') : ({ todo: tr('Niente in coda'), doing: tr('Nessuno sta lavorando'), done: '—' } as Record<string, string>)[lane.id];
     // Only a field being typed in holds a lane still; a focused card is repainted and gets its focus back.
     const active = document.activeElement as HTMLElement | null;
@@ -675,13 +704,13 @@ export function mountWorkBoard(el: HTMLElement, cb: BoardCallbacks): BoardUpdate
     const you = el.querySelector('[data-lane="you"]')!;
     you.querySelector('.kanban-count')!.textContent = lanes.you.length ? String(lanes.you.length) : '';
     you.classList.toggle('alert', lanes.you.length > 0);
-    if (!typing || !you.contains(typing)) you.querySelector('.lavoro-cards')!.innerHTML = lanes.you.join('') || hintLine();
+    if (!typing || !you.contains(typing)) you.querySelector('.lavoro-cards')!.innerHTML = lanes.you.join('') || (filtered ? `<p class="lavoro-hint">${esc(tr('Nessuna richiesta con questi filtri'))}</p>` : hintLine());
     const listBox = el.querySelector<HTMLElement>('[data-list]');
     if (listBox) {
       if (!typing || !listBox.contains(typing)) listBox.innerHTML = listHtml();
     } else for (const lane of laneList) {
       const section = el.querySelector(`[data-lane="${CSS.escape(lane.id)}"]`); if (!section) continue;
-      const cards = lane.status === 'done' ? lanes[lane.id].slice(0, 14) : lanes[lane.id];
+      const cards = lane.status === 'done' && !filtered ? lanes[lane.id].slice(0, 14) : lanes[lane.id];
       section.querySelector('.kanban-count')!.textContent = lanes[lane.id].length ? String(lanes[lane.id].length) : '';
       if (!typing || !section.contains(typing)) section.querySelector('.lavoro-cards')!.innerHTML = cards.join('') || `<p class="kanban-empty muted">${esc(empty(lane))}</p>`;
     }
@@ -713,7 +742,7 @@ export function mountWorkBoard(el: HTMLElement, cb: BoardCallbacks): BoardUpdate
         html: `<tr data-card="${id}" data-status="${t.status}" tabindex="0" aria-expanded="${openCard === id}"><td class="list-title"><span>${esc(t.title)}</span>${labels}</td><td><span class="lavoro-status" data-tone="${status.tone}"><i></i>${esc(statusName(t))}</span></td><td>${prio}</td><td>${facts.owner ? `<span class="work-code">${esc(facts.owner)}</span>` : `<span class="muted">${esc(tr('Da assegnare'))}</span>`}</td><td class="muted">${esc(when(t.updatedAt))}</td></tr>`,
         open: openCard === id ? `<tr class="list-open"><td colspan="5">${taskCard(t)}</td></tr>` : '' });
     }
-    if (passes(reminderFacts, prefs.filter)) for (const r of reminders) {
+    for (const r of reminders.filter(reminderPasses)) {
       const id = `r:${r.id}`, status: TeamTask['status'] = r.status;
       rows.push({ id, title: r.title, status, owner: '', updatedAt: r.updatedAt,
         html: `<tr data-card="${id}" data-status="${r.status}" tabindex="0" aria-expanded="${openCard === id}"><td class="list-title"><span>${esc(r.title)}</span><span class="task-label mine">${esc(tr('Tuo'))}</span></td><td><span class="lavoro-status" data-tone="${r.status === 'done' ? 'done' : r.status === 'working' ? 'active' : 'idle'}"><i></i>${esc(laneName(baseOf(r.status)))}</span></td><td><span class="muted">—</span></td><td><span class="muted">${esc(tr('Tu'))}</span></td><td class="muted">${esc(when(r.updatedAt))}</td></tr>`,
@@ -737,10 +766,16 @@ export function mountWorkBoard(el: HTMLElement, cb: BoardCallbacks): BoardUpdate
     if (focused?.matches('input:not([type=checkbox])')) return;
     const again = focused ? ['prefFilter', 'prefLane', 'colStatus', 'prefView', 'prefDensity'].map(k => focused.dataset[k] !== undefined ? `[data-${k.replace(/[A-Z]/g, c => '-' + c.toLowerCase())}="${CSS.escape(focused.dataset[k]!)}"]` : '').find(Boolean) : '';
     const seg = (name: string, value: string, label: string, on: boolean) => `<button type="button" role="radio" data-pref-${name}="${value}" aria-checked="${on}">${esc(label)}</button>`;
-    const codes = [...new Set([...view!.sessions.filter(s => s.role && s.code).map(s => s.code!), ...view!.tasks.map(t => cardFacts(t).owner).filter(c => c && c !== '?')])].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    const codes = [...new Set([...view!.sessions.flatMap(s => s.code ? [s.code] : []), ...view!.tasks.flatMap(t => cardFacts(t).people),
+      ...(prefs.filter.agent && prefs.filter.agent !== '-' ? [prefs.filter.agent] : [])])].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
     const labels = [...new Map(view!.tasks.flatMap(t => t.labels ?? []).map(l => [l.toLowerCase(), l])).values()].sort((a, b) => a.localeCompare(b));
     const option = (value: string, label: string, current?: string) => `<option value="${esc(value)}" ${current === value ? 'selected' : ''}>${esc(label)}</option>`;
     const f = prefs.filter;
+    const agents = el.querySelector<HTMLSelectElement>('[data-pref-filter="agent"]')!;
+    const agentOptions = option('', tr('Tutti gli agenti')) + option('-', tr('Da assegnare')) + codes.map(c => option(c, c)).join('');
+    if (agents.dataset.options !== agentOptions) { agents.innerHTML = agentOptions; agents.dataset.options = agentOptions; }
+    agents.value = f.agent ?? '';
+    el.querySelector<HTMLSelectElement>('[data-pref-filter="work"]')!.value = f.work ?? 'open';
     const lanes = boardLanes(columnsOf(), [], tr);
     const laneRow = (l: Lane) => l.custom
       ? `<li><input type="checkbox" data-pref-lane="${esc(l.id)}" ${prefs.hidden.includes(l.id) ? '' : 'checked'} aria-label="${esc(fill(tr('Mostra {n}'), { n: l.name }))}"><input class="col-name" data-col-name="${esc(l.id)}" value="${esc(l.name)}" maxlength="24" aria-label="${esc(tr('Nome della colonna'))}"><select data-col-status="${esc(l.id)}" aria-label="${esc(tr('Stato su cui si appoggia'))}">${(['pending', 'working', 'done'] as const).map(st => option(st, fill(tr('come {n}'), { n: laneName(baseOf(st)) }), l.status)).join('')}</select><button type="button" class="btn small ghost" data-col-remove="${esc(l.id)}" aria-label="${esc(fill(tr('Togli la colonna {n}'), { n: l.name }))}">✕</button></li>`
@@ -748,7 +783,6 @@ export function mountWorkBoard(el: HTMLElement, cb: BoardCallbacks): BoardUpdate
     const html = `<div class="view-sec"><span class="view-key">${esc(tr('Mostra'))}</span><div class="segmented" role="radiogroup" aria-label="${esc(tr('Mostra'))}">${seg('view', 'columns', tr('Colonne'), prefs.view === 'columns')}${seg('view', 'list', tr('Elenco'), prefs.view === 'list')}</div></div>
       <div class="view-sec"><span class="view-key">${esc(tr('Schede'))}</span><div class="segmented" role="radiogroup" aria-label="${esc(tr('Schede'))}">${seg('density', 'comfortable', tr('Comode'), prefs.density === 'comfortable')}${seg('density', 'compact', tr('Compatte'), prefs.density === 'compact')}</div></div>
       <div class="view-sec view-filters"><span class="view-key">${esc(tr('Filtri'))}${n ? `<button type="button" class="link-btn" data-filter-reset>${esc(tr('Azzera'))}</button>` : ''}</span>
-        <select data-pref-filter="agent" aria-label="${esc(tr('Agente'))}">${option('', tr('Tutti gli agenti'), f.agent ?? '')}${option('-', tr('Da assegnare'), f.agent)}${codes.map(c => option(c, c, f.agent)).join('')}</select>
         <select data-pref-filter="label" aria-label="${esc(tr('Etichetta'))}" ${labels.length || f.label ? '' : 'disabled'}>${option('', labels.length ? tr('Tutte le etichette') : tr('Nessuna etichetta'), f.label ?? '')}${[...new Set([...labels, ...(f.label ? [f.label] : [])])].map(l => option(l, '#' + l, f.label)).join('')}</select>
         <select data-pref-filter="priority" aria-label="${esc(tr('Priorità'))}">${option('', tr('Ogni priorità'), f.priority ?? '')}${option('high', tr('Alta'), f.priority)}${option('normal', tr('Normale'), f.priority)}${option('low', tr('Bassa'), f.priority)}</select>
         <label class="work-check"><input type="checkbox" data-pref-filter="mine" ${f.mine ? 'checked' : ''}>${esc(tr('Solo i miei promemoria'))}</label></div>
@@ -868,11 +902,40 @@ export function mountWorkBoard(el: HTMLElement, cb: BoardCallbacks): BoardUpdate
     }
   }
 
+  function taskStory(t: TeamTask): string {
+    const date = (at: number) => new Date(at).toLocaleString(tr('it-IT'), { dateStyle: 'medium', timeStyle: 'short' });
+    const actor = (id: string) => taskCode(t, id) || who(id);
+    const kind = { created: tr('Creato'), requested: tr('Incarico inviato'), edited: tr('Modificato'), updated: tr('Aggiornato'), assigned: tr('Assegnazione'),
+      released: tr('Incarico rilasciato'), snapshot: tr('Ultimo stato registrato') };
+    const state = { pending: tr('Da fare'), working: tr('In corso'), blocked: tr('Bloccato'), done: tr('Fatto') };
+    const events: { at: number; label: string; result?: string }[] = (t.history ?? []).map(e => ({ at: e.at, result: e.result, label: [kind[e.kind], e.actor && (e.actorCode ?? actor(e.actor)), state[e.status],
+      e.owner && e.owner !== e.actor && (e.ownerCode ?? actor(e.owner))].filter(Boolean).join(' · ') }));
+    if (t.createdAt && !t.history?.some(e => e.kind === 'created')) events.push({ at: t.createdAt, label: kind.created + ' · ' + actor(t.createdBy) });
+    if (!events.length) events.push({ at: t.updatedAt, label: kind.snapshot + ' · ' + state[t.status] });
+    const lines = events.sort((a, b) => a.at - b.at).map(e => `<li><time>${esc(date(e.at))}</time> ${esc(e.label)}${e.result ? `<p>${esc(e.result)}</p>` : ''}</li>`).join('');
+    const promptLabel = t.promptFromNotice ? tr('Richiesta dal messaggio di assegnazione') : tr('Prompt originale');
+    const prompt = t.prompt ? esc(t.prompt) : esc(tr('Prompt originale non registrato'));
+    return `<section class="task-story"><strong>${esc(promptLabel)}</strong><p>${prompt}</p><strong>${esc(tr('Cronologia'))}</strong><ol>${lines}</ol></section>`;
+  }
+
+  function conversationActions(t: TeamTask): string {
+    const actions = taskSessions(t).flatMap(session => {
+      const label = session.code || tr('Conversazione');
+      if (session.alive) return [`<button class="btn small" data-goto="${esc(session.id)}">${esc(tr('Apri terminale'))} · ${esc(label)}</button>`];
+      if (t.status === 'done' || !resumable(session)) return [];
+      return [`<button class="btn small" data-resume-task="${esc(t.id)}" data-session="${esc(session.id)}">${esc(tr('Riprendi'))} · ${esc(label)}</button>`];
+    }).join('');
+    if (actions || t.status === 'done' || !taskSessionIds(t).size) return actions;
+    return `<small class="muted">${esc(tr('Conversazione non disponibile in Riprendi'))}</small>`;
+  }
+
   function taskCard(t: TeamTask): string {
     const id = `t:${t.id}`, open = openCard === id;
     const assignee = t.assignedTo ? named(t.assignedTo) : undefined;
     const live = view!.sessions.filter(s => s.alive && s.role && s.role !== 'orchestrator');
-    const status = taskStatus(t, assignee);
+    const status = taskStatus(t, assignee ?? { alive: false, code: taskCode(t, t.assignedTo) });
+    const released = t.assignedTo ? undefined : t.history?.findLast(e => e.kind === 'released');
+    if (t.status === 'pending' && released?.actorCode) status.text += ' · ' + fill(tr('ultimo responsabile {code}'), { code: released.actorCode });
     const tags = (t.priority ? `<span class="prio-flag" data-prio="${t.priority}">${esc(t.priority === 'high' ? tr('Alta') : tr('Bassa'))}</span>` : '')
       + (t.labels ?? []).map(l => `<span class="task-label">${esc(l)}</span>`).join('');
     const drag = ' data-drag';
@@ -890,9 +953,9 @@ export function mountWorkBoard(el: HTMLElement, cb: BoardCallbacks): BoardUpdate
       ? ui`<div class="card-row${needOwner ? ' card-ask' : ''}"><span class="card-key">${needOwner ? tr('Chi lo fa?') : tr('Assegna a')}</span><span class="card-assign"><select data-assign-to="${t.id}" aria-label="Assegna a">${live.map(s => `<option value="${esc(s.id)}" ${s.id === t.assignedTo ? 'selected' : ''}>${esc(who(s.id))}</option>`).join('')}</select><button class="btn small${needOwner ? ' primary' : ''}" data-task-assign="${t.id}">${needOwner ? tr('Assegna e avvia') : tr('Assegna')}</button>${needOwner ? ui`<button class="btn small ghost" data-assign-cancel>Annulla</button>` : ''}</span></div>`
       : ui`<div class="card-row${needOwner ? ' card-ask' : ''}"><span class="card-key">Assegna a</span><span class="muted">Nessun operatore attivo.</span><button class="btn small" data-add-agent>＋ Agente</button></div>`) : '';
     const actions = [
-      assignee?.alive ? ui`<button class="btn small" data-goto="${esc(assignee.id)}">Apri terminale</button>` : '',
       t.status === 'blocked' ? ui`<button class="btn small ghost" data-task-reopen="${t.id}">Riapri</button>` : '',
       t.status !== 'done' ? ui`<button class="btn small ghost" data-task-done="${t.id}">Segna completato</button>` : ui`<button class="btn small ghost" data-task-reopen="${t.id}">Riapri</button>`,
+      `<button class="btn small ghost" data-shelve="${esc(t.id)}">${esc(prefs.shelved?.includes(team + ':' + t.id) ? tr('Rimetti in vista') : tr('Accantona per me'))}</button>`,
       ui`<button class="btn small ghost" data-task-duplicate="${t.id}">Duplica</button>`,
       ui`<button class="btn small ghost danger-text" data-task-delete="${t.id}">Elimina</button>`,
     ].join('');
@@ -900,11 +963,12 @@ export function mountWorkBoard(el: HTMLElement, cb: BoardCallbacks): BoardUpdate
     return ui`<article class="lavoro-card open" data-card="${id}" data-status="${t.status}"${t.priority ? ` data-priority="${t.priority}"` : ''}${drag} tabindex="0" aria-expanded="true">
       <input class="card-title" data-edit="title" data-edit-task="${t.id}" value="${esc(t.title)}" maxlength="1000" aria-label="Titolo dell’incarico">
       <p class="lavoro-status" data-tone="${status.tone}"><i></i>${codeLinks(esc(status.text))}${t.held ? ui` · <em class="held-flag">In smistamento</em>` : ''}</p>${nowHtml(t, assignee)}
+      <div class="task-conversations">${conversationActions(t)}</div>${result}${taskStory(t)}
       <textarea class="card-desc" data-edit="description" data-edit-task="${t.id}" rows="3" maxlength="4000" placeholder="Descrizione: cosa fare e quando è finito…" aria-label="Descrizione">${esc(t.description ?? '')}</textarea>
       <div class="card-row"><span class="card-key">Priorità</span><span class="card-chips" role="group" aria-label="Priorità">${prio}</span></div>
       <div class="card-row"><span class="card-key">Etichette</span><span class="card-labels">${labels}<input data-label-add="${t.id}" maxlength="24" placeholder="+ etichetta ↵" aria-label="Aggiungi etichetta"></span></div>
       <div class="card-row"><span class="card-key">File</span><input class="card-scope" data-edit="scope" data-edit-task="${t.id}" value="${esc(t.scope.join(', '))}" placeholder="percorsi, separati da virgola" aria-label="File e cartelle"></div>
-      ${assign}${result}<footer>${actions}</footer></article>`;
+      ${assign}<footer>${actions}</footer></article>`;
   }
 
   /** An open report on the sorting board: its category is chosen here, not by clicking the chip round. */
@@ -942,12 +1006,17 @@ export function mountWorkBoard(el: HTMLElement, cb: BoardCallbacks): BoardUpdate
     return ui`<article class="lavoro-card proposal-card" data-status="${p.status}"><header><small>Proposta · ${time(p.createdAt)} · ${p.status === 'pending' ? tr('in attesa') : p.status === 'launched' ? tr('avviata') : tr('scartata')}</small></header><strong>${esc(p.name)}</strong><p class="clamp">${esc(p.objective)}</p><div class="proposal-members">${p.members.map(m => `<span class="tag">${esc(m.role === 'orchestrator' ? '◆ ' : '● ')}${esc(m.agent)}${m.model ? ' · ' + esc(m.model) : ''}</span>`).join('')}</div>${p.status === 'pending' ? ui`<footer><button class="btn small primary" data-proposal-start="${p.id}">Avvia…</button><button class="btn small ghost" data-proposal-discard="${p.id}">Scarta</button></footer>` : ''}</article>`;
   }
 
-  return (nextNodes, selected, show, nextTeam) => {
+  return (nextNodes, selected, show, nextTeam, agent) => {
     nodes = nextNodes;
     const node = selected !== null && nodes.some(n => n.id === selected) ? selected : nodeId !== null && nodes.some(n => n.id === nodeId) ? nodeId : nodes[0]?.id ?? null;
     selectNode(node);
     const asked = nextTeam === REMINDERS ? '1' : nextTeam;
     if (asked && asked !== team) { team = asked; view = null; panel = 'none'; }
+    if (agent && nodeId != null) {
+      prefs = { ...prefs, filter: { agent }, view: 'list' };
+      savePrefs(nodeId, prefs);
+      openCard = null;
+    }
     visible = show;
     if (!visible) { if (timer) { clearInterval(timer); timer = null; } return; }
     timer ??= setInterval(tick, 1000);

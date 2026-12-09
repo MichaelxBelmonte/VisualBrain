@@ -163,7 +163,7 @@ export async function runIndex(db: Db, cfg: Config, opts: { subtrees?: string[];
   const firstMap = !opts.subtrees?.length && db.getMeta('lastScan') === null;
   // A pass over some paths of an index already built by this extractor may turn out to have only rewritten files in place,
   // or to have met a few new or vanished paths; its clean-up then waits until the scan says so (see `inPlace` and `local` below).
-  const narrowable = Boolean(opts.subtrees?.length) && !opts.reextract && db.getMeta('lastScan') !== null && db.getMeta('extractor') === EXTRACTOR;
+  const narrowable = Boolean(opts.subtrees?.length) && !opts.reextract && db.getMeta('lastScan') !== null && db.getMeta('extractor') === EXTRACTOR && db.getMeta('externalPathRules') === '1';
   m.measure('prepare', () => {
     // A newer extractor for some languages: their files are read again once, the others keep what they had.
     if (!opts.reextract && db.getMeta('lastScan') !== null && db.getMeta('extractor') !== EXTRACTOR) {
@@ -272,7 +272,8 @@ export async function runIndex(db: Db, cfg: Config, opts: { subtrees?: string[];
       const r = db.run(`DELETE FROM nodes WHERE kind = 'external'
         AND id NOT IN (SELECT src FROM edges) AND id NOT IN (SELECT dst FROM edges)
         AND id NOT IN (SELECT parent_id FROM nodes WHERE parent_id IS NOT NULL)
-        AND id NOT IN (SELECT node_id FROM notes)`);
+        AND id NOT IN (SELECT node_id FROM notes)
+        AND id NOT IN (SELECT node_id FROM reminders) AND id NOT IN (SELECT node_id FROM reminder_folders)`);
       if (Number(r.changes) === 0) break;
     }
   });
@@ -310,6 +311,8 @@ export async function runIndex(db: Db, cfg: Config, opts: { subtrees?: string[];
   }, (n) => ({ pruned: n }));
   const ms = Date.now() - t0;
   db.setMeta('lastScan', Date.now());
+  // Only after a successful global rebuild can narrow updates safely reuse the old edges.
+  if (!narrowable) db.setMeta('externalPathRules', '1');
   db.setMeta('extractor', EXTRACTOR);
   db.setMeta('scanMs', ms);
   db.setMeta('indexPhases', JSON.stringify(m.phases));

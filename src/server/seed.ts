@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import type { Db } from './db.ts';
 import { PROJECT_ROOT, type Config } from './config.ts';
-import { loadIndex, normalizePath, getOrCreateExternal, resolveExisting, writeEdges, type EdgeDraft, type Index } from './graph.ts';
+import { artifactPath, loadIndex, normalizePath, getOrCreateExternal, resolveExisting, writeEdges, type EdgeDraft, type Index } from './graph.ts';
 import { projectType } from './projects.ts';
 
 const ALL_KINDS = ['imports', 'links', 'refpath', 'mention', 'symlink', 'duplicate', 'derived', 'shared_id', 'similar', 'semantic', 'manual', 'uses', 'policy', 'external'];
@@ -26,11 +26,12 @@ function endpoint(db: Db, idx: Index, raw: unknown): number | null {
   if (s.startsWith('/') || s.startsWith('~') || s.startsWith('$HOME')) {
     const p = normalizePath(s, idx.home);
     const hit = resolveExisting(idx, p);
+    if ((!hit || idx.byId.get(hit.id)?.kind === 'external') && artifactPath(p, idx.home)) return null;
     if (hit) return hit.id;
     return getOrCreateExternal(db, idx, p);     // outside the roots, or a path that is gone: kept as an external identity
   }
   // virtual identities such as process:..., app:..., github:... are kept verbatim
-  return getOrCreateExternal(db, idx, s);
+  return artifactPath(s, idx.home) ? null : getOrCreateExternal(db, idx, s);
 }
 
 interface SeedProject {

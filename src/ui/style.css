@@ -1448,6 +1448,14 @@ select.lavoro-node { padding: 5px 8px; border: 1px solid var(--g3); border-radiu
 .lavoro-menu > div { width: 240px; }
 .lavoro-goal { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 6px 16px; font-size: 13px; line-height: 1.45; }
 .lavoro-objective .clamp { -webkit-line-clamp: 2; white-space: normal; }
+.lavoro-task-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.lavoro-task-filters select { max-width: 100%; padding: 5px 8px; border: 1px solid var(--g3); border-radius: var(--radius-xs); background: var(--bg); color: var(--fg); font-size: 13px; }
+.task-conversations { display: flex; flex-wrap: wrap; gap: 4px; }
+.task-conversations:empty { display: none; }
+.task-story { margin-block: 8px; overflow-wrap: anywhere; }
+.task-story p { white-space: pre-wrap; }
+.task-story ol { margin: 4px 0; padding-inline-start: 1.5em; }
+.task-story time { color: var(--g5); }
 .lavoro-goal:empty { display: none; }
 .lavoro-objective { flex: 1 1 360px; min-width: 0; }
 .lavoro-objective p { margin: 0 0 2px; }

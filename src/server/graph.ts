@@ -217,6 +217,14 @@ export function nearestAncestor(idx: Index, p: string): number | null {
   return null;
 }
 
+/** Path examples and diagnostic prose found in indexed text. Real files inside mapped roots
+ * are resolved by the filesystem walker; only inferred external identities use this rule. */
+export function artifactPath(path: string, home: string): boolean {
+  return /^\/x(?:\/|$)/.test(path) || path === home + '/test.txt\\'
+    || /(?:^|\/)(?:…|\.\.\.|\.jetbrain-\*)(?:\/|$)/.test(path)
+    || /(?:^|\/)\.netrc file owner(?:\s|…|\.\.\.|$)/.test(path);
+}
+
 export function externalGroup(p: string, home: string): string | null {
   if (!p.startsWith('/')) return null;
   if (p.startsWith(home + '/')) {
@@ -369,7 +377,7 @@ export function resolveRefs(db: Db, cfg: Config, idx: Index, only?: number[]): n
     let confidence = 1;
     if (r.kind === 'external') {
       const p = normalizePath(r.target, idx.home);
-      if (!p.startsWith('/') || underRoots(idx, p)) continue;
+      if (!p.startsWith('/') || underRoots(idx, p) || artifactPath(p, idx.home)) continue;
       dst = getOrCreateExternal(db, idx, p);
     } else if (r.relative_to === 'absolute') {
       const p = normalizePath(r.target, idx.home);
@@ -379,7 +387,7 @@ export function resolveRefs(db: Db, cfg: Config, idx: Index, only?: number[]): n
         dst = hit.id;
         if (hit.via === 'aggregate') (ev as Record<string, unknown>).note = `dentro ${p}`;
       } else {
-        if (underRoots(idx, p)) continue;        // a path that does not exist (any more): no edge
+        if (underRoots(idx, p) || artifactPath(p, idx.home)) continue;        // a path that does not exist (any more): no edge
         kind = 'external';
         dst = getOrCreateExternal(db, idx, p);
       }
@@ -436,7 +444,7 @@ export function resolveRefs(db: Db, cfg: Config, idx: Index, only?: number[]): n
     }
     if (dst === null || dst === src.id) continue;
     const target = idx.byId.get(dst);
-    if (!target) continue;
+    if (!target || target.kind === 'external' && artifactPath(target.path, idx.home)) continue;
     if (target.kind === 'dir' && isAncestor(idx, dst, src.id)) continue;   // a file naming its own folder
     addDraft(drafts, { src: src.id, dst, kind, verified: 1, confidence, evidence: ev, origin: 'scan', count: 1 });
   }
@@ -448,6 +456,7 @@ export function resolveRefs(db: Db, cfg: Config, idx: Index, only?: number[]): n
   for (const r of links) {
     const p = normalizePath(r.link_target, idx.home);
     let dst = idx.byPath.get(p) ?? resolveExisting(idx, p)?.id ?? null;
+    if ((dst === null || idx.byId.get(dst)?.kind === 'external') && artifactPath(p, idx.home)) continue;
     if (dst === null) {
       if (underRoots(idx, p)) continue;
       dst = getOrCreateExternal(db, idx, p);

@@ -18,9 +18,10 @@ async function checkTransitions(Terminals, mountWorkBoard) {
   }));
   const [active] = members;
   const view = { sessions: members, tasks: [], messages: [], inbox: [], peers: [], summary: '', policy: {}, teamList: [], team: { id: '1' } };
-  window.fetch = async () => ({ ok: true, text: async () => JSON.stringify(view) });
+  window.fetch = async url => ({ ok: true, text: async () => JSON.stringify(url === '/api/reminders' ? [] : String(url).startsWith('/api/reminder-board') ? { folders: [] } : view) });
   const board = document.getElementById('board');
-  const update = mountWorkBoard(board, {});
+  let resumed;
+  const update = mountWorkBoard(board, { resume: (id, task) => { resumed = [id, task]; } });
   async function pollBoard() {
     update([{ id: 1, name: 'Nodo' }], 1, true);
     await new Promise(resolve => setTimeout(resolve, 0));
@@ -31,7 +32,7 @@ async function checkTransitions(Terminals, mountWorkBoard) {
     root: document.body, listEl: list, active: null, selectedNode: 1,
     tabs: new Map(members.map(info => [info.id, { info }])), nodes: new Map([[1, { name: 'Nodo', path: '/fixture' }]]),
     links: [], nodeOrder: [], sessionOrder: [], filter: '', stateFilter: 'all', collapsedNodes: new Set(),
-    railDragCleanup: [], picker: { open: false }, sel: { ids: [] }, cb: { sessionsChanged() {} },
+    railDragCleanup: [], squads: new Map(), squadsLoading: new Set(), picker: { open: false }, sel: { ids: [] }, cb: { sessionsChanged() {} },
     control: () => null, renderTabs() {}, renderNodeMenu() {}, syncSel() {}, bindNodeDrag() {}, renderRailLinks() {},
   });
   const row = id => list.querySelector(`[data-sid="${id}"]`);
@@ -72,6 +73,37 @@ async function checkTransitions(Terminals, mountWorkBoard) {
   await pollBoard();
   expect(row('OP1') && row('OP2') === quietRow && chip('OP2') === quietChip, 'reinserting a filtered session must preserve its neighbours');
   expect(!board.querySelector('[data-lane="you"] [data-goto="OP1"]'), 'resolved permission must leave Serve te');
+  const old = { ...members[0], id: 'old', code: 'REV4', alive: false };
+  view.sessions.push(old);
+  const task = { id: 'aa001122', title: 'Edited title', assignedTo: null, status: 'pending', scope: [], result: '', createdBy: 'orc',
+    updatedAt: now, prompt: 'Original request <literal>', participants: { ORC9: 'orc', REV4: 'old' },
+    history: [{ kind: 'released', actor: 'old', actorCode: 'REV4', owner: null, status: 'pending', at: now }] };
+  view.tasks = [task, { ...task, id: 'bb001122', title: 'Other', status: 'blocked', participants: { OP2: 'OP2' }, history: [] },
+    { ...task, id: 'cc001122', title: 'Done', status: 'done' }];
+  await pollBoard();
+  const select = (key, value) => {
+    const field = board.querySelector(`[data-pref-filter="${key}"]`);
+    field.value = value; field.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const card = () => board.querySelector('[data-card="t:aa001122"]');
+  select('agent', 'REV4');
+  expect(card() && !board.querySelector('[data-card="t:bb001122"],[data-card="t:cc001122"]'), 'open tasks by previous participant, including the attention lane');
+  select('work', 'resume');
+  expect(card() && !board.querySelector('[data-card="t:cc001122"]'), 'only unfinished tasks with a saved conversation can resume');
+  card().click();
+  expect(card().querySelector('.task-story').textContent.includes('Original request <literal>'), 'original prompt is shown literally');
+  card().querySelector('[data-resume-task]').click();
+  expect(resumed.join('/') === 'old/aa001122', 'resume chooses the session and task together');
+  card().querySelector('[data-shelve]').click();
+  expect(!card(), 'set aside removes the task from open work');
+  select('work', 'shelved'); card().click(); card().querySelector('[data-shelve]').click();
+  select('work', 'open'); select('agent', 'ORC9');
+  expect(card(), 'the restored task is visible by its historical orchestrator');
+  select('work', 'done');
+  expect(!card() && board.querySelector('[data-card="t:cc001122"]'), 'completed tasks are still accessible');
+  update([{ id: 1, name: 'Nodo' }], 1, true, '1', 'REV4');
+  expect(board.querySelector('[data-list] [data-card="t:aa001122"]'), 'from the ended terminal, show open tasks in the list');
+
 }
 
 export async function testTransitions() {
@@ -82,7 +114,7 @@ export async function testTransitions() {
       import { mountWorkBoard } from './src/ui/work-board.ts';
       (${checkTransitions.toString()})(Terminals, mountWorkBoard).then(
         () => document.body.dataset.result = 'pass',
-        err => document.body.dataset.result = String(err)
+        err => document.body.dataset.result = (err.stack || String(err)).replaceAll("\\n", " | ")
       );`;
     const bundle = await build({
       stdin: { contents, resolveDir: fileURLToPath(new URL('../', import.meta.url)) },

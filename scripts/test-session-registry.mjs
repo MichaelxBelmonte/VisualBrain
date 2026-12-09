@@ -56,6 +56,11 @@ try {
   // «Riprendi»: same id, a new process, the remembered row is replaced by the live one.
   process.env.SHELL = '/bin/sh';
   const teams = { get: () => ({ policy: { maxAgents: 4 } }), teamOf: () => '1', withCodes: list => list };
+  const spawn = after.inner.spawn.bind(after.inner);
+  after.inner.spawn = () => { throw new Error('test spawn failure'); };
+  await assert.rejects(() => resumeSession({ terms: after, teams, cfg: DEFAULTS }, shell.info.id, {}), /test spawn failure/);
+  assert.ok(after.get(shell.info.id) && readSessions(temp).some(s => s.info.id === shell.info.id), 'a failed resume can be retried after reboot');
+  after.inner.spawn = spawn;
   const resumed = await resumeSession({ terms: after, teams, cfg: DEFAULTS }, shell.info.id, { cols: 90, rows: 20 });
   assert.equal(resumed.termId, shell.info.id);
   assert.equal(after.get(shell.info.id), after.inner.get(shell.info.id), 'the resumed session belongs to the new service');

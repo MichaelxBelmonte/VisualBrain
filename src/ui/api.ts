@@ -123,7 +123,7 @@ export const api = {
   codeDiff: (node: number, path: string) => call<{ diff: string; truncated: boolean }>('GET', `/api/git/${node}/code/diff?path=${encodeURIComponent(path)}`),
   codeSearch: (node: number, q: string) => call<{ hits: CodeSearchHit[]; truncated: boolean }>('GET', `/api/git/${node}/code/search?q=${encodeURIComponent(q)}`),
   codeOpen: (node: number, path: string, line?: number) => call<{ editor: string }>('POST', `/api/git/${node}/code/open`, { path, line }),
-  resumeTerminal: (id: string, size: { cols: number; rows: number }) => call<{ termId: string; info: TerminalInfo }>('POST', ui`/api/terminals/${id}/resume`, size),
+  resumeTerminal: (id: string, size: { cols: number; rows: number; taskId?: string }) => call<{ termId: string; info: TerminalInfo }>('POST', ui`/api/terminals/${id}/resume`, size),
   agents: (fresh = false) => call<{ clis: AgentCli[]; sessions: Record<string, number>; accounts?: AgentAccountStatus[] }>('GET', `/api/agents${fresh ? '?fresh=1' : ''}`),
   /** A new extra account of Claude Code or Codex; the answer carries the terminal of its sign-in. */
   addAccount: (agent: 'claude' | 'codex', label: string) => call<{ account: AgentAccount; info: TerminalInfo }>('POST', '/api/agents/accounts', { agent, label }),

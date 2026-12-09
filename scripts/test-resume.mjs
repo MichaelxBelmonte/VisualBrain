@@ -96,6 +96,15 @@ try {
   await Promise.all([resumeSession(ctx, 'nope', {}).catch(e => e.status), resumeSession(ctx, 'nope', {}).catch(e => e.status)]).then(codes => assert.deepEqual(codes, [404, 404]));
   console.log('PASS POST /api/terminals/:id/resume: same id and name, interface only, ended sessions only, team limits and a single orchestrator');
 
+  const task = { id: 'aa001122', status: 'pending', participants: { REV1: info.id } };
+  const recovered = { ...ctx, terms: { list: () => [], get: () => ({ info: { ...info, resumeId: 'conv-1' }, teamToken: 'token-1', seenMessage: 12 }), kill() {}, ...fake },
+    teams: { ...teams, get: () => ({ policy: { maxAgents: 4 }, tasks: [task] }) } };
+  const targeted = () => resumeSession(recovered, info.id, { taskId: task.id });
+  await targeted();
+  assert.equal(options.id, info.id); assert.equal(options.resumeId, 'conv-1'); assert.match(options.args.at(-1), /aa001122/);
+  task.status = 'done'; await assert.rejects(targeted, /Incarico non disponibile/);
+  task.status = 'pending'; task.participants = {}; await assert.rejects(targeted, /Incarico non disponibile/);
+  console.log('PASS task-specific resume checks the current squad, participant and unfinished status');
   assert.equal(resumable({ alive: false, agent: 'shell' }), true);
   assert.equal(resumable({ alive: false, agent: 'codex' }), true);
   assert.equal(resumable({ alive: false, agent: 'claude' }), false);

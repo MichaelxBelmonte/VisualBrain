@@ -1,3 +1,4 @@
+import { taskSessionIds } from '../shared/task-history.ts';
 import type { ApiCtx } from './api.ts';
 import type { AgentName, AgentRole, LaunchRequest, NodeDetail, RoleChange, SquadRequest, TerminalInfo } from '../shared/types.ts';
 import type { Term } from './terminals.ts';
@@ -147,7 +148,9 @@ async function startShell(ctx: ApiCtx, detail: NodeDetail | null, request: Launc
   return { termId: term.info.id, info: term.info };
 }
 
-export function resumeSession(ctx: ApiCtx, id: string, request: { cols?: number; rows?: number }) {
+interface ResumeRequest { cols?: number; rows?: number; taskId?: string }
+
+export function resumeSession(ctx: ApiCtx, id: string, request: ResumeRequest) {
   return exclusive(ctx, () => resumeSessionNow(ctx, id, request));
 }
 
@@ -155,7 +158,7 @@ export function resumeSession(ctx: ApiCtx, id: string, request: { cols?: number;
  * Starts an ended session again under the same id, so its code, name, role, node, links and board messages stay its own.
  * Claude and Codex reopen their conversation; a shell starts fresh in the same folder. Other agents cannot resume.
  */
-async function resumeSessionNow(ctx: ApiCtx, id: string, request: { cols?: number; rows?: number }) {
+async function resumeSessionNow(ctx: ApiCtx, id: string, request: ResumeRequest) {
   const old = ctx.terms.get(id);
   if (!old) throw new TeamError(404, 'Sessione non trovata');
   if (old.info.alive) throw new TeamError(409, 'La sessione è ancora attiva');
@@ -175,12 +178,21 @@ async function resumeSessionNow(ctx: ApiCtx, id: string, request: { cols?: numbe
     if (info.role === 'orchestrator' && peers.some(s => s.role === 'orchestrator')) throw new TeamError(409, 'Questa squadra ha già un orchestratore attivo');
     if (info.role && info.role !== 'orchestrator') info.parentId = peers.find(s => s.role === 'orchestrator')?.id ?? info.parentId;
   }
-  ctx.terms.kill(id);
+  let taskNotice: string | undefined;
+  if (request.taskId !== undefined) {
+    const board = info.nodeId != null && info.role ? ctx.teams.get(info.nodeId, ctx.teams.teamOf(info.nodeId, info)) : null;
+    const task = board?.tasks.find(t => t.id === request.taskId);
+    if (!task || task.status === 'done' || !taskSessionIds(task).has(id)) throw new TeamError(409, 'Incarico non disponibile per questa conversazione');
+    taskNotice = ctx.cfg.language === 'en'
+      ? `The user reopened this conversation for task ${task.id} (${task.title}). Read the board and check its owner, status and checkpoint before continuing.`
+      : `L’utente ha riaperto questa conversazione per l’incarico ${task.id} (${task.title}). Rileggi la bacheca e verifica responsabile, stato e checkpoint prima di proseguire.`;
+  }
+  if (ctx.terms.prepareResume) ctx.terms.prepareResume(id); else ctx.terms.kill(id);
   const term = info.agent === 'shell'
     ? await ctx.terms.spawn({ id, createdAt: info.createdAt, agent: 'shell', cwd: info.cwd, file: process.env.SHELL || '/bin/zsh', args: ['-l'], title: info.title, nodeId: info.nodeId, ...size })
     : await resumeEmbedded(ctx.terms, ctx.cfg, info, resumeId!, old.teamToken, old.seenMessage, size, info.nodeId != null && info.role
       ? memoryFor(ctx.teams.get(info.nodeId, info.role === 'brain' ? BRAIN_TEAM : ctx.teams.teamOf(info.nodeId, info)).policy, info.role, ctx.cfg.dataDir, info.nodeId, info.role === 'brain' ? BRAIN_TEAM : ctx.teams.teamOf(info.nodeId, info))
-      : undefined);
+      : undefined, taskNotice);
   if (info.name) ctx.terms.rename(id, info.name);
   return { termId: id, info: ctx.teams.withCodes([term.info])[0] };
 }
@@ -315,7 +327,7 @@ async function startSessionNow(ctx: ApiCtx, detail: NodeDetail, request: LaunchR
       if (existing) existing.info.parentId = term.info.id;
     }
   }
-  if (task || (role !== 'orchestrator' && prompt)) ctx.teams.createTask(detail.id, request.parentId || 'user', { title: task || prompt.slice(0, 1000), assignedTo: term.info.id }, team);
+  if (task || (role !== 'orchestrator' && prompt)) ctx.teams.createTask(detail.id, request.parentId || 'user', { title: assignment, prompt: prompt || assignment, assignedTo: term.info.id }, team);
   return { termId: term.info.id, info: { ...term.info, code, teamId: team } };
 }
 

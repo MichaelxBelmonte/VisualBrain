@@ -13,7 +13,7 @@ import { existsSync } from 'node:fs';
 import type { GraphCache, CEdge } from './cache.ts';
 import { rowToEdge } from './cache.ts';
 import type { TerminalStore } from './terminals.ts';
-import type { Area, GraphEdge, GraphNode, LaunchRequest, LlmRun, NodeDetail, Note, ProjectInfo, RepoChoice, StatusPayload, TeamBoard } from '../shared/types.ts';
+import type { Area, GraphEdge, GraphNode, LaunchRequest, LlmRun, NodeDetail, Note, ProjectInfo, RepoChoice, StatusPayload, TeamBoard, TeamTask } from '../shared/types.ts';
 import { forgetAgents, hasAgents, openWith } from './launch.ts';
 import { accountCatalog, cliAction, cliCatalog, forgetCliCatalog, isCli } from './agent-clis.ts';
 import { cliUpdates, startCliUpdate } from './cli-updates.ts';
@@ -658,6 +658,13 @@ export async function handleApi(ctx: ApiCtx, req: IncomingMessage, res: ServerRe
       const wake = (id: string) => wakeSession(ctx, id);
       const notify = () => notifyTeam(ctx, nodeId, team);
       const visible = ({ codes: _codes, members: _members, teams: _teams, nextTeam: _next, savedSquads: _saved, ...rest }: TeamBoard) => rest;
+      const visibleTask = (task: TeamTask) => {
+        if (!member) return task;
+        // Agent reads carry the current assignment. The historical prompts and events are for the person's board.
+        const { history, participants, prompt, promptFromNotice, ...current } = task;
+        if (task.held && member.info.role === 'orchestrator') current.result = english ? '(delivered, being sorted by the user)' : '(consegnato, in smistamento dall’utente)';
+        return current;
+      };
       if (!action && method === 'GET') {
         const consumer = url.searchParams.get('consumer'), after = url.searchParams.get('after');
         if (after !== null && consumer === null) throw new HttpError(400, 'Il replay richiede un consumer');
@@ -671,8 +678,8 @@ export async function handleApi(ctx: ApiCtx, req: IncomingMessage, res: ServerRe
         if (isBrain) return send(res, 200, { ...own, ...delivery, messages, sessions, peers, links,
           teamList: ctx.teams.summaries(nodeId, all, { id: actor, allHandoffs: url.searchParams.get('handoffs') === 'all' }).filter(t => !t.archived) });
         // With manual delivery a held result is not the orchestrator's yet: it sees the status, the person forwards the content.
-        const held = english ? '(delivered, being sorted by the user)' : '(consegnato, in smistamento dall’utente)';
-        const tasks = member.info.role === 'orchestrator' ? board.tasks.map(t => t.held ? { ...t, result: held } : t) : board.tasks.filter(t => t.assignedTo === actor || (t.assignedTo === null && t.status !== 'done'));
+        const assigned = member.info.role === 'orchestrator' ? board.tasks : board.tasks.filter(t => t.assignedTo === actor || (t.assignedTo === null && t.status !== 'done'));
+        const tasks = assigned.map(visibleTask);
         return send(res, 200, { ...own, ...delivery, messages, tasks, sessions, peers, links, team: ctx.teams.team(nodeId, team), brain: member.info.role === 'orchestrator' ? brain : undefined });
       }
       if (!action && method === 'PATCH') {
@@ -741,15 +748,15 @@ export async function handleApi(ctx: ApiCtx, req: IncomingMessage, res: ServerRe
       if (action === 'tasks' && !taskId && method === 'POST') {
         if (!canManage || isBrain) throw new HttpError(403, 'Solo l’orchestratore crea incarichi');
         const assignedTo = recipient(b.assignedTo);
-        if(ctx.routing?.rule(nodeId,team).enabled) return send(res,201,ctx.routing.create(ctx,nodeId,team,actor,b,assignedTo));
+        if(ctx.routing?.rule(nodeId,team).enabled) return send(res,201,visibleTask(ctx.routing.create(ctx,nodeId,team,actor,b,assignedTo)));
         const task = ctx.teams.createTask(nodeId, actor, { title: b.title, scope: b.scope, description: b.description, priority: b.priority, labels: b.labels, assignedTo }, team);
         ctx.teams.message(nodeId, actor, assignedTo, `${english ? 'Task' : 'Incarico'} ${task.id}: ${task.title}`, team);
-        notify(); return send(res, 201, task);
+        notify(); return send(res, 201, visibleTask(task));
       }
       if(action==='handoff' && taskId && method==='POST') {
         if(isBrain || !ctx.routing?.rule(nodeId,team).enabled)throw new HttpError(409,'Routing non attivo per questa squadra');
         if(board.policy.delivery==='manual' && actor!=='user')throw new HttpError(409,'La persona deve confermare il checkpoint nella squadra a consegna manuale');
-        return send(res,200,ctx.routing.handoff(ctx,nodeId,team,taskId,actor,b));
+        return send(res,200,visibleTask(ctx.routing.handoff(ctx,nodeId,team,taskId,actor,b)));
       }
       if (action === 'tasks' && taskId && method === 'DELETE') {
         // Only the person at the app deletes a task; an agent closes or blocks it instead.
@@ -772,7 +779,7 @@ export async function handleApi(ctx: ApiCtx, req: IncomingMessage, res: ServerRe
             ctx.teams.message(nodeId, actor, owner, `${english ? 'Task' : 'Incarico'} ${edited.task.id} ${english ? 'changed' : 'modificato'}: ${edited.task.title}. ${english ? 'Read the description on the board again before continuing.' : 'Rileggi la descrizione in bacheca prima di proseguire.'}`, team);
             wake(owner);
           }
-          if (b.status === undefined && b.result === undefined && b.assignedTo === undefined) return send(res, 200, edited.task);
+          if (b.status === undefined && b.result === undefined && b.assignedTo === undefined) return send(res, 200, visibleTask(edited.task));
         }
         const finishing = b.status === 'done' || b.status === 'blocked';
         const manual = finishing && board.policy.delivery === 'manual' && (member?.info.role === 'operator' || member?.info.role === 'reviewer');
@@ -793,7 +800,7 @@ export async function handleApi(ctx: ApiCtx, req: IncomingMessage, res: ServerRe
         }
         if (task.status === 'done' && before?.status !== 'done')
           ctx.stats?.done(nodeId,team,task.assignedTo,task.id);
-        if (!changed && task.assignedTo === before?.assignedTo) return send(res, 200, task);
+        if (!changed && task.assignedTo === before?.assignedTo) return send(res, 200, visibleTask(task));
         if (manual) ctx.teams.hold(nodeId, team, { kind: task.status === 'done' ? 'result' : 'blocked', from: actor, text: task.result || task.title, taskId: task.id, taskTitle: task.title });
         const target = sessions.find(s => s.alive && s.role === 'orchestrator' && s.id !== actor);
         const notified = new Set<string>();
@@ -828,7 +835,7 @@ export async function handleApi(ctx: ApiCtx, req: IncomingMessage, res: ServerRe
             : (english ? 'check the blocker and decide who acts next' : 'verifica il blocco e decidi chi interviene');
           inform(target.id, `${word} ${task.id} · ${codeOf(task.assignedTo ?? actor)} · ${next}.`);
         }
-        return send(res, 200, task);
+        return send(res, 200, visibleTask(task));
       }
       if (action === 'spawn' && method === 'POST') {
         if (!member || member.info.role !== 'orchestrator' || !board.policy.autoSpawn) throw new HttpError(403, 'Avvio automatico non abilitato per questo orchestratore');
