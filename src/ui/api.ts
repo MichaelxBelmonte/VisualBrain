@@ -121,7 +121,6 @@ export const api = {
   nodeAt: (path: string) => call<GraphNode>('GET', `/api/path?p=${encodeURIComponent(path)}`),
   remoteFolder: (signal: AbortSignal) => call<RemoteFolder | null>('GET', '/api/remote-folder', undefined, undefined, signal),
   connectRemoteFolder: (folder: RemoteFolder, signal: AbortSignal) => call<RemoteSnapshot>('POST', '/api/remote-folder', folder, undefined, signal),
-  openRemoteCursor: (folder: RemoteFolder) => call<{ ok: boolean }>('POST', '/api/remote-folder/cursor', folder),
   readRemoteFolder: (folder: RemoteFolder, dir: string, file: string, revision: string, signal: AbortSignal) =>
     call<RemoteSnapshot>('POST', '/api/remote-folder/read', { ...folder, dir, file, revision }, undefined, signal),
   codeTree: (node: number) => call<CodeTree>('GET', `/api/git/${node}/code/tree`),

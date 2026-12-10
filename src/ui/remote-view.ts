@@ -9,7 +9,6 @@ export function mountRemoteView(root: HTMLElement): (show: boolean) => void {
     <strong data-address></strong><span data-status role="status"></span>
     <button class="btn small ghost" data-retry hidden>Riprova</button>
     <button class="btn small ghost" data-change hidden>Cambia cartella</button>
-    <button class="btn small ghost" data-cursor hidden>Apri in Cursor</button>
   </header>
   <form class="remote-form" hidden>
     <label>Alias SSH<input name="host" required maxlength="128" spellcheck="false" autocapitalize="off"></label>
@@ -27,7 +26,6 @@ export function mountRemoteView(root: HTMLElement): (show: boolean) => void {
   const address = q('[data-address]'), status = q('[data-status]'), change = q<HTMLButtonElement>('[data-change]');
   const layout = q('.remote-layout'), list = q('.code-explorer'), scroll = q('.code-scroll'), preview = q('pre');
   const retry = q<HTMLButtonElement>('[data-retry]'), up = q<HTMLButtonElement>('[data-up]');
-  const cursor = q<HTMLButtonElement>('[data-cursor]');
   const cancel = q<HTMLButtonElement>('[data-cancel]'), submit = q<HTMLButtonElement>('button.primary');
   let folder: RemoteFolder | null = null, loaded = false, editing = false, visible = false;
   let dir = '', file = '', revision = '', rendered = '', firstRead = true;
@@ -38,7 +36,7 @@ export function mountRemoteView(root: HTMLElement): (show: boolean) => void {
   }
   function frame() {
     address.textContent = folder ? folder.host + ' · ' + folder.root : tr('Cartella SSH');
-    cursor.hidden = change.hidden = !folder || editing;
+    change.hidden = !folder || editing;
     form.hidden = !editing; cancel.hidden = !folder;
     layout.hidden = !folder || editing;
     q('[data-dir]').textContent = dir || '/'; up.disabled = !dir;
@@ -133,13 +131,6 @@ export function mountRemoteView(root: HTMLElement): (show: boolean) => void {
   form.onsubmit = e => {
     e.preventDefault();
     void refresh({ host: host.value.trim(), root: path.value.trim().replace(/\/+$/g, '') || (path.value.trim().startsWith('/') ? '/' : '') });
-  };
-  cursor.onclick = async () => {
-    if (!folder) return;
-    cursor.disabled = true;
-    try { await api.openRemoteCursor(folder); }
-    catch (e) { status.textContent = tr(e instanceof Error ? e.message : String(e)); }
-    finally { cursor.disabled = false; }
   };
   change.onclick = configure;
   cancel.onclick = () => { editing = false; frame(); void refresh(); };

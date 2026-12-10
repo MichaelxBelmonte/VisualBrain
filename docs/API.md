@@ -104,7 +104,7 @@ Restituisce percorsi, tipi e prove, mai il contenuto dei file. Il bridge accetta
 
 ## Cartella SSH in Codice
 
-Le richieste della vista SSH sono riservate alla pagina locale e richiedono `Sec-Fetch-Site: same-origin`. `GET /api/remote-folder` restituisce `{host, root}` oppure `null`. `POST /api/remote-folder` con `{host, root}` verifica la lettura della cartella e salva la connessione nel profilo. `POST /api/remote-folder/read` riceve la stessa connessione, `dir`, `file` e la revisione già visualizzata. I percorsi di navigazione sono relativi alla radice. La risposta contiene le voci della cartella e, se il file è cambiato, la nuova anteprima. I log grandi restituiscono gli ultimi 128 KiB. `POST /api/remote-folder/cursor` apre la cartella salvata in Cursor.
+Le richieste della vista SSH sono riservate alla pagina locale e richiedono `Sec-Fetch-Site: same-origin`. `GET /api/remote-folder` restituisce `{host, root}` oppure `null`. `POST /api/remote-folder` con `{host, root}` verifica la lettura della cartella e salva la connessione nel profilo. `POST /api/remote-folder/read` riceve la stessa connessione, `dir`, `file` e la revisione già visualizzata. I percorsi di navigazione sono relativi alla radice. La risposta contiene le voci della cartella e, se il file è cambiato, la nuova anteprima. I log grandi restituiscono gli ultimi 128 KiB.
 
 ## Sessioni operative
 

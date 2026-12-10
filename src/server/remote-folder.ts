@@ -1,10 +1,9 @@
 // The viewer uses the user's OpenSSH alias and known_hosts. Only the fixed reader goes to the remote interpreter.
 import { execFile } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 import { globToRegExp, type Config } from './config.ts';
 import { TeamError } from './team.ts';
 import { isLogPath, type RemoteFolder, type RemoteSnapshot } from '../shared/remote-folder.ts';
@@ -34,14 +33,6 @@ export async function saveRemoteFolder(dataDir: string, folder: RemoteFolder): P
     await writeFile(temp, JSON.stringify(folder) + '\n', { mode: 0o600, flag: 'wx' });
     await rename(temp, path);
   } finally { await rm(temp, { force: true }); }
-}
-
-const cursorCli = '/Applications/Cursor.app/Contents/Resources/app/bin/cursor';
-export async function openRemoteCursor(folder: RemoteFolder): Promise<void> {
-  if (!existsSync(cursorCli)) throw new TeamError(404, 'Cursor non è installato in Applicazioni.');
-  const uri = 'vscode-remote://ssh-remote+' + folder.host + folder.root.split('/').map(encodeURIComponent).join('/');
-  try { await promisify(execFile)(cursorCli, ['--folder-uri', uri], { timeout: 15_000 }); }
-  catch { throw new TeamError(502, 'Cursor non ha aperto la cartella SSH.'); }
 }
 
 function relativeParts(value: unknown, excluded: string[]): string[] {

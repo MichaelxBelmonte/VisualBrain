@@ -56,6 +56,7 @@ try {
   assert.equal(await api('/api/remote-folder', 'GET', {}), 403);
   assert.equal(await api('/api/remote-folder', 'GET', { ...page, authorization: 'Bearer fixture' }), 403);
   assert.equal(await api('/api/remote-folder/read', 'POST', page, { ...target, root: '/elsewhere' }), 409);
-  assert.equal(await api('/api/remote-folder/cursor', 'POST', page, { ...target, host: 'other' }), 409);
+  assert.equal(await api('/api/remote-folder/read', 'POST', page, { ...target, host: 'other' }), 409);
+  assert.equal(await api('/api/remote-folder/cursor', 'POST', page, target), 404);
   console.log('PASS remote folders, bounded log tail, follow, binary, missing file, symlinks, saved connection and UI-only routes');
 } finally { await rm(temp, { recursive: true, force: true }); }
