@@ -102,6 +102,10 @@ Ogni agente Claude Code o Codex avviato da un nodo, anche fuori da una squadra, 
 
 Restituisce percorsi, tipi e prove, mai il contenuto dei file. Il bridge accetta solo l'indirizzo locale ricevuto all'avvio; le sessioni di squadra hanno anche `team_request`.
 
+## Cartella SSH in Codice
+
+Le richieste della vista SSH sono riservate alla pagina locale e richiedono `Sec-Fetch-Site: same-origin`. `GET /api/remote-folder` restituisce `{host, root}` oppure `null`. `POST /api/remote-folder` con `{host, root}` verifica la lettura della cartella e salva la connessione nel profilo. `POST /api/remote-folder/read` riceve la stessa connessione, `dir`, `file` e la revisione già visualizzata. I percorsi di navigazione sono relativi alla radice. La risposta contiene le voci della cartella e, se il file è cambiato, la nuova anteprima. I log grandi restituiscono gli ultimi 128 KiB. `POST /api/remote-folder/cursor` apre la cartella salvata in Cursor.
+
 ## Sessioni operative
 
 `agent: 'shell'` supporta solo `mode: 'embedded'` e avvia la shell di login nella directory di lavoro del nodo, senza inviare un prompt. Gli agent continuano a ricevere il contesto del nodo. `nodeId` in `TerminalInfo` associa ogni sessione al suo nodo.

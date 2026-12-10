@@ -1,6 +1,7 @@
 // HTTP API. See docs/API.md.
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Db } from './db.ts';
+import { openRemoteCursor, remoteFolder, remoteSnapshot, savedRemoteFolder, saveRemoteFolder } from './remote-folder.ts';
 import { explore } from './explore.ts';
 import type { Updater } from './updater.ts';
 import { openPrivacySettings, type BlockedFolder } from './access.ts';
@@ -277,6 +278,25 @@ export async function handleApi(ctx: ApiCtx, req: IncomingMessage, res: ServerRe
     sendJson(response, status, body);
   };
   try {
+    if (['/api/remote-folder', '/api/remote-folder/read', '/api/remote-folder/cursor'].includes(path)) {
+      if (req.headers.authorization || req.headers['sec-fetch-site'] !== 'same-origin') throw new HttpError(403, 'Solo dalla vista SSH');
+      if (method === 'GET' && path === '/api/remote-folder') return sendJson(res, 200, await savedRemoteFolder(ctx.cfg.dataDir));
+      if (method !== 'POST') throw new HttpError(405, 'Metodo non consentito');
+      const body = await readJson(req);
+      const folder = remoteFolder(body);
+      const connect = path === '/api/remote-folder';
+      if (!connect) {
+        const saved = await savedRemoteFolder(ctx.cfg.dataDir);
+        if (saved?.host !== folder.host || saved.root !== folder.root) throw new HttpError(409, 'La cartella SSH è cambiata. Riapri la vista.');
+      }
+      if (path.endsWith('/cursor')) { await openRemoteCursor(folder); return sendJson(res, 200, { ok: true }); }
+      const controller = new AbortController();
+      res.once('close', () => controller.abort());
+      const snapshot = await remoteSnapshot(ctx.cfg, folder, connect ? {} : body, controller.signal);
+      if (controller.signal.aborted) return;
+      if (connect) await saveRemoteFolder(ctx.cfg.dataDir, folder);
+      return sendJson(res, 200, snapshot);
+    }
     if (path==='/api/mega-stats/routing' || path==='/api/mega-stats/routing/refresh') {
       if(req.headers.authorization || req.headers['sec-fetch-site']!=='same-origin')throw new HttpError(403,'Solo dalla pagina Stats');
       if(!ctx.routing)throw new HttpError(503,'Routing non disponibile');

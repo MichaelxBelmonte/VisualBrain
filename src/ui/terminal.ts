@@ -336,7 +336,7 @@ export class Terminals {
 
   show(open: boolean): void {
     if (document.getElementById('app')?.classList.contains('stats-open')) window.dispatchEvent(new Event('vb:leave-stats'));
-    if (!open) this.dismissQuickMenu?.();
+    if (!open) { this.dismissQuickMenu?.(); this.updateGit?.(this.selectedNode, false); }
     this.root.classList.toggle('hidden', !open);
     document.getElementById('app')!.classList.toggle('operative', open);
     for (const [id, selected] of [['btn-brain', !open], ['btn-workspace', open]] as const) {

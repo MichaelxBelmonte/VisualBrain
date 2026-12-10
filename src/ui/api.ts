@@ -1,3 +1,4 @@
+import type { RemoteFolder, RemoteSnapshot } from '../shared/remote-folder.ts';
 import { ui } from './i18n.ts';
 // Typed client of the local API.
 import type { AccountShare, AgentAccount, AgentAccountStatus, NodeReminder, ReminderBoard, AgentName, ModelChoice, ModelChange, ModelSwitchChoice, RoleChange, TeamLink, TeamView, GraphEdge, GraphNode, GraphPayload, LaunchRequest, NodeDetail, Note, StatusPayload, TerminalInfo, GitRepoView, CodeTree, CodeFile, CodeSearchHit, RepoChoice, GitCommitDetail, GitCommitFile, GithubState } from '../shared/types.ts';
@@ -10,8 +11,8 @@ export interface AgentCli { id: AgentName; label: string; command: string; path:
 let graphPreview: string | null = null;
 let firstGraph = true;
 
-async function call<T>(method: string, url: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
-  const r = await fetch(url, { method, headers: body === undefined ? headers : { 'content-type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
+async function call<T>(method: string, url: string, body?: unknown, headers?: Record<string, string>, signal?: AbortSignal): Promise<T> {
+  const r = await fetch(url, { method, signal, headers: body === undefined ? headers : { 'content-type': 'application/json', ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await r.text();
   let data: unknown = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = { error: text }; }
@@ -118,6 +119,11 @@ export const api = {
   githubLogin: (id: number) => call<{ info: TerminalInfo }>('POST', `/api/github/${id}/login`, {}),
   githubConnect: (id: number, repository: string, push: boolean) => call<{ top: string; branch: string; pushed: boolean; localChanges?: boolean }>('POST', `/api/github/${id}/connect`, { repository, push }),
   nodeAt: (path: string) => call<GraphNode>('GET', `/api/path?p=${encodeURIComponent(path)}`),
+  remoteFolder: (signal: AbortSignal) => call<RemoteFolder | null>('GET', '/api/remote-folder', undefined, undefined, signal),
+  connectRemoteFolder: (folder: RemoteFolder, signal: AbortSignal) => call<RemoteSnapshot>('POST', '/api/remote-folder', folder, undefined, signal),
+  openRemoteCursor: (folder: RemoteFolder) => call<{ ok: boolean }>('POST', '/api/remote-folder/cursor', folder),
+  readRemoteFolder: (folder: RemoteFolder, dir: string, file: string, revision: string, signal: AbortSignal) =>
+    call<RemoteSnapshot>('POST', '/api/remote-folder/read', { ...folder, dir, file, revision }, undefined, signal),
   codeTree: (node: number) => call<CodeTree>('GET', `/api/git/${node}/code/tree`),
   codeFile: (node: number, path: string, reveal = false) => call<CodeFile>('GET', `/api/git/${node}/code/file?path=${encodeURIComponent(path)}${reveal ? '&reveal=1' : ''}`),
   codeDiff: (node: number, path: string) => call<{ diff: string; truncated: boolean }>('GET', `/api/git/${node}/code/diff?path=${encodeURIComponent(path)}`),

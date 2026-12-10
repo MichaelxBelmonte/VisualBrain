@@ -964,6 +964,18 @@ button:focus-visible, summary:focus-visible, input:focus-visible, textarea:focus
 @keyframes index-pulse { 50% { opacity: .3; } }
 @media (prefers-reduced-motion: reduce) { .index-dot::after { animation: none; } }
 
+.remote-view { display: flex; flex-direction: column; min-width: 0; }
+.remote-view [hidden], .dev-bar [hidden] { display: none !important; }
+.remote-head, .remote-path, .remote-form { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
+.remote-head, .remote-path { border-bottom: 1px solid var(--g2); overflow-wrap: anywhere; }
+.remote-head [data-status], .remote-path small, .remote-view [data-limit] { color: var(--g5); font-size: 12px; }
+.remote-head [data-change] { margin-left: auto; }
+.remote-layout { flex: 1; min-height: 0; }
+.remote-form { align-items: end; }
+.remote-form label { display: grid; gap: 4px; max-width: 100%; }
+.remote-form input { box-sizing: border-box; max-width: 100%; background: var(--bg); border: 1px solid var(--g3); padding: 5px 8px; }
+.remote-view .code-dir { direction: ltr; flex-shrink: 0; }
+.remote-path { min-width: 0; font-size: 12px; }
 /* Dev: a repository's code (explorer, tabs, highlighted text) and its Git history */
 .dev-view { flex-direction: column; }
 .dev-bar { display: flex; align-items: center; justify-content: flex-start; gap: 10px; padding: 6px 14px; border-bottom: 1px solid var(--g2); flex-shrink: 0; }
